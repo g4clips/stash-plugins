@@ -558,3 +558,34 @@ details:not([open]) .ss-unmatched-toggle::before  { content: "▶ "; }
 .ss-live-tally .ss-live-c { color: #75b798; }
 .ss-live-tally .ss-live-r { color: #e0c068; }
 .ss-live-tally .ss-live-e { color: #f8a0a8; }
+
+/* ── Docked side panel ────────────────────────────────────────────────── */
+#ss-heading { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+#ss-target {
+  font-weight: 400; font-size: .75rem; color: #aaa;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#ss-dock, #ss-dock-side { margin-right: .4rem; }
+
+body.ss-docked-left, body.ss-docked-right { --ss-dock-width: min(560px, 40vw); }
+body.ss-docked-right { padding-right: var(--ss-dock-width); }
+body.ss-docked-left  { padding-left: var(--ss-dock-width); }
+body.ss-docked-right .top-nav { right: var(--ss-dock-width); }
+body.ss-docked-left  .top-nav { left: var(--ss-dock-width); }
+
+/* The overlay stays in the DOM but stops dimming and blocking the page. */
+body.ss-docked-left #ss-modal-overlay,
+body.ss-docked-right #ss-modal-overlay { background: none; pointer-events: none; }
+
+body.ss-docked-left #ss-box,
+body.ss-docked-right #ss-box {
+  pointer-events: auto;
+  top: 0; transform: none;
+  width: var(--ss-dock-width); max-width: none;
+  height: 100vh; max-height: 100vh;
+  border-radius: 0;
+}
+body.ss-docked-right #ss-box { left: auto; right: 0; }
+body.ss-docked-left  #ss-box { left: 0; }
+body.ss-docked-left #ss-header,
+body.ss-docked-right #ss-header { cursor: default; }

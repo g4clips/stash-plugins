@@ -132,6 +132,11 @@
     preview.style.left = `${rect.right + 8}px`;
     preview.style.top = `${rect.top}px`;
     preview.style.display = "block";
+    // No room on the right (panel docked right): show it left of the thumbnail.
+    const width = preview.offsetWidth;
+    if (rect.right + 8 + width > window.innerWidth) {
+      preview.style.left = `${Math.max(0, rect.left - 8 - width)}px`;
+    }
   }
 
   function hideHoverPreview() {
@@ -496,7 +501,52 @@
 
   // ── Modal shell + tabs ─────────────────────────────────────────────────────
 
-  function closeModal() { getModal()?.remove(); }
+  // ── Side panel (dock) ──────────────────────────────────────────────────
+  // Docked, the scraper sits beside the page with no dimmed layer, so the
+  // video stays playable. The choice is remembered per browser.
+  const DOCK_KEY = "superscrape.dock"; // "left" | "right" | "" (pop-up)
+
+  function readDock() {
+    try { return localStorage.getItem(DOCK_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  function setDock(side) {
+    try { localStorage.setItem(DOCK_KEY, side); } catch (_) {}
+    applyDock(side);
+  }
+
+  function applyDock(side) {
+    document.body.classList.toggle("ss-docked-left", side === "left");
+    document.body.classList.toggle("ss-docked-right", side === "right");
+    const dockBtn = document.getElementById("ss-dock");
+    const sideBtn = document.getElementById("ss-dock-side");
+    if (dockBtn) dockBtn.textContent = side ? "Pop-up" : "Dock";
+    if (sideBtn) {
+      sideBtn.style.display = side ? "" : "none";
+      sideBtn.textContent = side === "left" ? "Move right" : "Move left";
+    }
+    // Drop any dragged position so the stylesheet decides where the box goes.
+    const box = document.getElementById("ss-box");
+    if (box) box.style.left = box.style.top = box.style.transform = "";
+    window.dispatchEvent(new Event("resize")); // let the video player re-measure
+  }
+
+  // The panel stays open while you browse, so name the scene it will write to.
+  async function showTargetScene(sceneId) {
+    try {
+      const data = await gql(`query($id: ID!) { findScene(id: $id) { title files { basename } } }`, { id: sceneId });
+      const name = data.findScene?.title || data.findScene?.files?.[0]?.basename || "";
+      const el = document.getElementById("ss-target");
+      if (el) el.textContent = el.title = `Scene ${sceneId}: ${name}`;
+    } catch (_) { /* header just stays without a name */ }
+  }
+
+  function closeModal() {
+    if (!getModal()) return;
+    getModal().remove();
+    document.body.classList.remove("ss-docked-left", "ss-docked-right");
+    window.dispatchEvent(new Event("resize"));
+  }
 
   function openModal(sceneId, initialRender) {
     if (getModal()) return;
@@ -505,7 +555,12 @@
     overlay.innerHTML = `
       <div id="ss-box">
         <div id="ss-header">
-          <span>SuperScrape → Stash</span>
+          <div id="ss-heading">
+            <span>SuperScrape → Stash</span>
+            <span id="ss-target"></span>
+          </div>
+          <button id="ss-dock-side" class="ss-btn ss-btn-secondary" type="button"></button>
+          <button id="ss-dock" class="ss-btn ss-btn-secondary" type="button"></button>
           <button id="ss-close">✕</button>
         </div>
         <div id="ss-tabs">
@@ -521,6 +576,10 @@
       <div id="ss-hover-preview"><img alt=""></div>`;
     document.body.appendChild(overlay);
     document.getElementById("ss-close").onclick = closeModal;
+    document.getElementById("ss-dock").onclick = () => setDock(readDock() ? "" : "right");
+    document.getElementById("ss-dock-side").onclick = () => setDock(readDock() === "left" ? "right" : "left");
+    applyDock(readDock());
+    showTargetScene(sceneId);
     overlay.addEventListener("click", e => { if (e.target === overlay) closeModal(); });
 
     document.getElementById("ss-tab-scrape").onclick = () => switchTab(sceneId, "scrape");
@@ -548,7 +607,7 @@
 
     header.addEventListener("mousedown", e => {
       if (e.button !== 0) return;
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button") || readDock()) return;
       const rect = box.getBoundingClientRect();
       box.style.transform = "none";
       box.style.left = rect.left + "px";

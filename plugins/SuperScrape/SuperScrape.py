@@ -83,6 +83,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from urllib.parse import urlparse, quote
 
@@ -508,6 +509,28 @@ def _iwc_static_thumbnail(doc):
     return ""
 
 
+def _iwc_og_image(page_html):
+    og = BeautifulSoup(page_html, "html.parser").find("meta", attrs={"name": "og:image"})
+    return (og.get("content") or "").strip() if og else ""
+
+
+def _iwc_fill_missing_thumbnails(hits, proxy_url=""):
+    """Search hits with no derivable static thumbnail get the clip page's cover."""
+    missing = [h for h in hits if not h["thumbnail"] and h["contentUrl"]]
+
+    def fill(hit):
+        try:
+            resp = _make_session(proxy_url).get(hit["contentUrl"], timeout=10)
+            resp.raise_for_status()
+            hit["thumbnail"] = _iwc_og_image(resp.text)
+        except Exception as e:
+            log(f"iwantclips: no cover for {hit['contentUrl']}: {e}")
+
+    if missing:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(fill, missing))
+
+
 def iwc_search(store_info, title_candidate, proxy_url="", per_page=20):
     config = _iwc_fetch_typesense_client_config(store_info["storeUrl"], proxy_url=proxy_url)
     model_path = _iwc_extract_model_path(store_info["storeUrl"])
@@ -543,6 +566,7 @@ def iwc_search(store_info, title_candidate, proxy_url="", per_page=20):
             "thumbnail": _iwc_static_thumbnail(doc),
             "score": None,  # Typesense already returns hits ranked by relevance, no numeric score surfaced
         })
+    _iwc_fill_missing_thumbnails(hits, proxy_url=proxy_url)
     return {"found": body.get("found", len(hits)), "totalInStore": None, "largeResultWarning": False, "hits": hits}
 
 
@@ -720,8 +744,7 @@ def iwc_extract(clip_url, proxy_url=""):
     data["date"] = _iwc_extract_published_date(resp.text)
 
     # Fallback cover for clips whose search hit yields no static thumbnail.
-    og = BeautifulSoup(resp.text, "html.parser").find("meta", attrs={"name": "og:image"})
-    data["og_image"] = (og.get("content") or "").strip() if og else ""
+    data["og_image"] = _iwc_og_image(resp.text)
     log(f"iwantclips: clip page og:image = {data['og_image'] or 'ABSENT'}")
 
     if not data["title"]:

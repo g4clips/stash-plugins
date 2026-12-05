@@ -612,6 +612,15 @@
     },
     close() { ws = null; closeModal(); },
     manual: renderManual,
+    // Remember what the scene now has saved, however it got there (panel,
+    // Visage, Edit tab), for the paste icons on the next scene.
+    async remember(sceneId) {
+      try {
+        const d = await gql(`query($id: ID!) { findScene(id: $id) { studio { id name } performers { id name } } }`, { id: sceneId });
+        const toRef = x => ({ localId: x.id, name: x.name });
+        saveLast(d.findScene.studio ? toRef(d.findScene.studio) : null, d.findScene.performers.map(toRef));
+      } catch (_) { /* paste just keeps the older value */ }
+    },
     async confirmDelete(sceneId) {
       const current = await fetchCurrentScene(sceneId);
       renderDeleteConfirm(sceneId, current, () => switchTab(sceneId, "scrape"));

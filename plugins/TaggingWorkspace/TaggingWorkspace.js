@@ -26,8 +26,9 @@
     location.assign(q?.back || "/scenes");
   }
 
-  function move(step) {
+  async function move(step) {
     const q = read();
+    await window.SuperScrape.remember?.(q.ids[q.i]);
     const i = q.i + step;
     if (i < 0) return;
     if (i >= q.ids.length) { window.alert("That was the last scene on this page."); finish(); return; }

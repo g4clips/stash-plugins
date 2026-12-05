@@ -305,12 +305,12 @@ def parse_filename(filename, known_names):
             "method": "delimiter",
         }
 
-    sep = "_" if "_" in stem else "-"
+    sep = "_" if "_" in stem else " " if " " in stem else "-"
     tokens = [t for t in stem.split(sep) if t != ""]
 
     def unescape_remainder(tokens):
         joined = " ".join(tokens)
-        return joined.strip() if sep == "_" else unescape_title(joined).strip()
+        return joined.strip() if sep != "-" else unescape_title(joined).strip()
 
     for i in range(len(tokens), 0, -1):
         prefix = " ".join(tokens[:i])
@@ -2082,6 +2082,12 @@ def _query_token(name):
     return m.group(0) if m else name
 
 
+def all_local_performers(stash_url, api_key):
+    return local_gql(stash_url, api_key, """
+        { findPerformers(filter: { per_page: -1 }) { performers { id name alias_list disambiguation } } }
+    """)["findPerformers"]["performers"]
+
+
 def resolve_performer(name, stash_url, api_key):
     clean_name = name.strip()
     norm = normalize(clean_name)
@@ -2095,7 +2101,7 @@ def resolve_performer(name, stash_url, api_key):
         # results set for the alias-matching logic below to consider.
         data = local_gql(stash_url, api_key, """
             query PerformerByNameOrAlias($value: String!) {
-                findPerformers(performer_filter: {
+                findPerformers(filter: { per_page: -1 }, performer_filter: {
                     name: { value: $value, modifier: INCLUDES }
                     OR: { aliases: { value: $value, modifier: INCLUDES } }
                 }) {
@@ -2126,6 +2132,17 @@ def resolve_performer(name, stash_url, api_key):
     for p in performers:
         if p["_normDis"] == norm:
             return {"name": name, "localId": p["id"], "found": True, "matchType": "disambiguation"}
+
+    # The INCLUDES search can't see past spacing ("missmortelle" vs the alias
+    # "Miss Mortelle"), so compare normalized names across everyone.
+    if norm:
+        everyone = all_local_performers(stash_url, api_key)
+        for p in everyone:
+            if normalize(p["name"]) == norm:
+                return {"name": name, "localId": p["id"], "found": True, "matchType": "exact"}
+        for p in everyone:
+            if norm in [normalize(a) for a in (p.get("alias_list") or [])]:
+                return {"name": name, "localId": p["id"], "found": True, "matchType": "alias"}
 
     best, best_score = None, 0
     for p in performers:
@@ -2436,6 +2453,10 @@ def main():
             filename = args.get("filename", "")
             settings = read_config(stash_url, api_key)
             known_names = set(settings["performerStoreMap"].keys())
+            for p in all_local_performers(stash_url, api_key):
+                for n in [p["name"], *(p.get("alias_list") or [])]:
+                    if len(normalize(n)) >= 4:
+                        known_names.add(normalize(n))
             parsed = parse_filename(filename, known_names)
             result = {"ok": True, "output": parsed}
 

@@ -589,7 +589,8 @@
         current_scene_id: sceneId, current_phashes: currentScenePhashes(current),
       });
       setStatus("");
-      const scrape = { scraped: {}, resolvedPerformers: [], resolvedStudio: null, resolvedTags: [] };
+      const guess = await findPerformerFromFilename(current);
+      const scrape = { scraped: {}, resolvedPerformers: guess ? [guess] : [], resolvedStudio: null, resolvedTags: [] };
       const args = [sceneId, current, null, null, { site: "manual" }, null, null, scrape, "", ""];
       const dupes = (found.duplicates || []).filter(d => d.id !== sceneId);
       if (dupes.length) renderDuplicates(...args, dupes, opts);
@@ -597,6 +598,22 @@
     } catch (e) {
       setStatus(""); setError(e.message);
     }
+  }
+
+  // The performer named in the filename, only if they already exist in Stash.
+  async function findPerformerFromFilename(current) {
+    const filename = (current.files || [])[0]?.basename;
+    if (!filename) return null;
+    try {
+      const parsed = await runTask("Parse Filename", { filename });
+      const name = normalize(parsed.performerCandidate);
+      if (!name) return null;
+      const d = await gql(`{ findPerformers(filter: { per_page: -1 }) { performers { id name alias_list } } }`);
+      const all = d.findPerformers.performers;
+      const hit = all.find(p => normalize(p.name) === name)
+        || all.find(p => (p.alias_list || []).some(a => normalize(a) === name));
+      return hit ? { name: hit.name, localId: hit.id, found: true } : null;
+    } catch (_) { return null; /* tagging by hand still works */ }
   }
 
   window.SuperScrape = {
@@ -1675,7 +1692,29 @@
 
     bindThumbHovers();
     renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags);
-    if (ws) addWorkspaceIcons();
+    if (ws) { addStudioPicker(); addWorkspaceIcons(); }
+
+    // Every local studio, blank by default (blank keeps the scraped/current one).
+    async function addStudioPicker() {
+      const cell = document.getElementById("ss-studio-incoming");
+      if (!cell) return;
+      const select = document.createElement("select");
+      select.id = "ss-ws-studio";
+      select.className = "ss-input";
+      select.setAttribute("aria-label", "Choose studio");
+      select.add(new Option("", ""));
+      cell.appendChild(select);
+      const scrapedStudio = resolvedStudio;
+      select.onchange = () => {
+        const o = select.selectedOptions[0];
+        resolvedStudio = select.value ? { localId: select.value, name: o.text, found: true } : scrapedStudio;
+        if (select.value) document.querySelector('.ss-field-chk[data-field="studio"]').checked = true;
+      };
+      try {
+        const d = await gql(`{ findStudios(filter: { per_page: -1, sort: "name" }) { studios { id name } } }`);
+        d.findStudios.studios.forEach(st => select.add(new Option(st.name, st.id)));
+      } catch (e) { setError(`Could not load studios: ${e.message}`); }
+    }
 
     // Paste-last and identify icons, at the right of the studio/performer rows.
     function addWorkspaceIcons() {
@@ -1696,6 +1735,8 @@
       icon("ss-studio-incoming", last.studio ? `Paste last studio: ${last.studio.name}` : "No studio applied yet", clipboard, () => {
         if (!last.studio) return;
         resolvedStudio = { ...last.studio, found: true };
+        const picker = document.getElementById("ss-ws-studio");
+        if (picker) picker.value = "";
         const cell = document.getElementById("ss-studio-incoming");
         cell.querySelector(".ss-perf-row")?.remove();
         cell.childNodes.forEach(n => { if (n.nodeType === 3) n.textContent = ""; });

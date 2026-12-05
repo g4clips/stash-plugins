@@ -1084,11 +1084,13 @@
 
     if (!hits.length) {
       const totalHint = searchOutput.totalInStore != null ? ` (${searchOutput.totalInStore} total)` : "";
+      const missingHtml = searchOutput.catalogMissing ? `
+        <p class="ss-hint ss-warning">⚠ ${searchOutput.catalogMissing} older clips in this store could not be loaded and were not searched.</p>` : "";
       const staleHtml = searchOutput.catalogStale ? `
         <p class="ss-hint ss-warning">⚠ Showing cached results — the last live catalog refresh for this store failed, so this list may be out of date.</p>` : "";
       getContent().innerHTML = `
         <p class="ss-hint">No results in ${esc(storeInfo.displayName)}'s store${totalHint} for that search.</p>
-        ${staleHtml}`;
+        ${staleHtml}${missingHtml}`;
       setFooter(`<button id="ss-back1" class="ss-btn ss-btn-secondary">← Back</button>`);
       document.getElementById("ss-back1").onclick = () => renderMatchState(sceneId, current, parsed, match, false, opts);
       return;
@@ -1112,6 +1114,8 @@
     const warningHtml = searchOutput.largeResultWarning ? `
       <p class="ss-hint ss-warning">⚠ ${hits.length} matches — that's a lot for a specific title. The parsed title candidate may be too generic, or worth narrowing manually.</p>` : "";
 
+    const missingHtml = searchOutput.catalogMissing ? `
+      <p class="ss-hint ss-warning">⚠ ${searchOutput.catalogMissing} older clips in this store could not be loaded and were not searched.</p>` : "";
     const staleHtml = searchOutput.catalogStale ? `
       <p class="ss-hint ss-warning">⚠ Showing cached results — the last live catalog refresh for this store failed, so this list may be out of date.</p>` : "";
 
@@ -1123,6 +1127,7 @@
       <p class="ss-hint">${countLabel} in ${esc(storeInfo.displayName)}'s store — click to select:</p>
       ${warningHtml}
       ${staleHtml}
+      ${missingHtml}
       <div class="ss-results">${cardsHtml}</div>`;
     setFooter(`<button id="ss-back1" class="ss-btn ss-btn-secondary">← Back</button>`);
 
@@ -1159,9 +1164,9 @@
           setStatus("");
           const dupes = (dupeOutput.duplicates || []).filter(d => d.id !== sceneId);
           if (dupes.length) {
-            renderDuplicates(sceneId, current, parsed, match, storeInfo, storeKey, searchOutput, scrapeOutput, hit.contentUrl, hit.thumbnail, dupes, opts);
+            renderDuplicates(sceneId, current, parsed, match, storeInfo, storeKey, searchOutput, scrapeOutput, hit.contentUrl, scrapeOutput.scraped.thumbnail || hit.thumbnail, dupes, opts);
           } else {
-            renderApply(sceneId, current, parsed, match, storeInfo, storeKey, searchOutput, scrapeOutput, hit.contentUrl, hit.thumbnail, opts);
+            renderApply(sceneId, current, parsed, match, storeInfo, storeKey, searchOutput, scrapeOutput, hit.contentUrl, scrapeOutput.scraped.thumbnail || hit.thumbnail, opts);
           }
         } catch (e) {
           setError(e.message); setStatus("");
@@ -2378,6 +2383,7 @@
       return item;
     }
     item.scrapeOutput = scrapeOutput;
+    item.scrapedThumbnail = scrapeOutput.scraped.thumbnail || item.scrapedThumbnail;
 
     const resolvedPerfs = scrapeOutput.resolvedPerformers || [];
     const perfIds = resolvedPerfs.filter(p => p.localId).map(p => p.localId);

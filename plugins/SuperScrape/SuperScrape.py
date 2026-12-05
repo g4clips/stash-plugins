@@ -112,7 +112,8 @@ SITE_DOMAINS = {
 
 
 def log(msg):
-    print(f"time='' level=info msg='[SuperScrape] {msg}'", flush=True)
+    # Stash reads plugin log lines from stderr (\x01<level>\x02 prefix); stdout is the task output.
+    print(f"\x01i\x02[SuperScrape] {msg}", file=sys.stderr, flush=True)
 
 
 def detect_site_from_url(url):
@@ -718,6 +719,11 @@ def iwc_extract(clip_url, proxy_url=""):
 
     data["date"] = _iwc_extract_published_date(resp.text)
 
+    # Fallback cover for clips whose search hit yields no static thumbnail.
+    og = BeautifulSoup(resp.text, "html.parser").find("meta", attrs={"name": "og:image"})
+    data["og_image"] = (og.get("content") or "").strip() if og else ""
+    log(f"iwantclips: clip page og:image = {data['og_image'] or 'ABSENT'}")
+
     if not data["title"]:
         raise RuntimeError(f"Could not extract clip metadata (no JSON-LD 'name' field) from: {clip_url}")
 
@@ -915,54 +921,84 @@ def _mv_crawl_full_catalog(base_store_url, session, first_page_html, max_pages=M
     return all_clips
 
 
-def mv_get_store_clips(profile_id, config, proxy_url="", max_pages=MAX_STORE_PAGES):
-    """Cache-aware clip fetch, sliding staleness window. Returns
-    (clips, new_cache_entry_or_None, stale) -- caller persists
-    new_cache_entry via write_config. A confirmed-fresh cache HIT also
-    returns a refreshed entry (cachedAt bumped to now, same clips) so an
-    actively-scraped performer's cache never goes stale purely from
-    elapsed time. `stale=True` means a re-crawl was attempted, came back
-    empty, and the caller is being served the last known-good cached
-    clips instead -- the cache itself is left untouched (new_cache_entry
-    is None) so the next call retries the crawl rather than being stuck."""
-    all_cache = config.get("storeCatalogCache") or {}
-    cache = all_cache.get(profile_id)
-    log(f"manyvids get_store_clips: looking up cache for store {profile_id!r} "
-        f"(cache entry {'found' if cache else 'ABSENT'}; known cache keys: {list(all_cache.keys())})")
+def _mv_parse_store_page(page_html, profile_id):
+    """ManyVids' store page is now a Relay app: the data is a flat
+    "recordMap" (id -> record, linked by {"__ref": id}) inside the
+    __next_f chunks. Returns (clips, total) across the main and vertical
+    listings, in the same clip shape the cache already uses. Only the first
+    batch of each listing is in the page (70 main). total is None if the
+    listings could not be read at all."""
+    chunks = []
+    for m in _NEXT_F_PUSH_RE.finditer(page_html):
+        try:
+            chunks.append(json.loads(m.group(1)))
+        except ValueError:
+            continue
+    stream = "".join(chunks)
+
+    records = {}
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r'"recordMap":', stream):
+        try:
+            record_map, _ = decoder.raw_decode(stream, m.end())
+        except ValueError:
+            continue
+        if isinstance(record_map, dict):
+            for key, record in record_map.items():
+                records.setdefault(key, {}).update(record or {})
+
+    def deref(link):
+        return records.get((link or {}).get("__ref"), {})
+
+    profile = next((r for r in records.values() if r.get("__typename") == "Profile"
+                    and str(r.get("localId")) == str(profile_id)), {})
+    clips, seen_ids, total = [], set(), None
+    for field, link in profile.items():
+        if not field.startswith("storeVideos("):
+            continue
+        connection = deref(link)
+        if connection.get("totalCount") is None:
+            continue
+        total = (total or 0) + connection["totalCount"]
+        for ref in (connection.get("edges") or {}).get("__refs", []):
+            node = deref(records.get(ref, {}).get("node"))
+            cid = str(node.get("localId") or "")
+            if cid and cid not in seen_ids:
+                seen_ids.add(cid)
+                clips.append({
+                    "id": cid,
+                    "slug": node.get("slug"),
+                    "title": node.get("title"),
+                    "price": {"regular": deref(node.get("price")).get("regular")},
+                    "thumbnail": {"url": deref(node.get("screenshot")).get("url") or ""},
+                })
+    return clips, total
+
+
+def mv_get_store_clips(profile_id, config, proxy_url=""):
+    """Reads the store page and merges its clips into the cached catalog.
+    Returns (clips, new_cache_entry_or_None, stale, total). stale=True means
+    the page could not be read and the cached clips are served instead."""
+    cache = (config.get("storeCatalogCache") or {}).get(profile_id) or {}
+    cached = cache.get("clips") or []
 
     session = _make_session(proxy_url)
-    base_store_url, first_page_html = _mv_resolve_canonical_store_url(profile_id, session)
-    _, main_meta = _mv_fetch_store_page(base_store_url, 1, session, listing="main", first_page_html=first_page_html)
-    _, vertical_meta = _mv_fetch_store_page(base_store_url, 1, session, listing="vertical", first_page_html=first_page_html)
-    main_total = main_meta.get("total")
-    vertical_total = vertical_meta.get("total")
+    url, page_html = _mv_resolve_canonical_store_url(profile_id, session)
+    fresh, total = _mv_parse_store_page(page_html, profile_id)
+    log(f"manyvids: store {profile_id} -- parsed {len(fresh)} of {total} clips, {len(cached)} cached, "
+        f"page length {len(page_html)}")
 
-    now = time.time()
-    if cache:
-        age = now - cache.get("cachedAt", 0)
-        totals_match = cache.get("mainTotal") == main_total and cache.get("verticalTotal") == vertical_total
-        log(f"manyvids get_store_clips: store {profile_id} -- cached mainTotal={cache.get('mainTotal')!r}, "
-            f"verticalTotal={cache.get('verticalTotal')!r}, cachedAt={cache.get('cachedAt')!r} (age={age/3600:.2f}h) "
-            f"vs current mainTotal={main_total!r}, verticalTotal={vertical_total!r} -- totals_match={totals_match}, "
-            f"within_max_age={age < STORE_CACHE_MAX_AGE_SECONDS} (max age {STORE_CACHE_MAX_AGE_DAYS}d)")
-        if totals_match and age < STORE_CACHE_MAX_AGE_SECONDS:
-            log(f"manyvids get_store_clips: DECISION = cache hit, using {len(cache['clips'])} cached clips "
-                f"for store {profile_id}, skipping full crawl -- sliding cachedAt forward to now")
-            refreshed_entry = {**cache, "cachedAt": now}
-            return cache["clips"], refreshed_entry, False
-        reason = "totals mismatched" if not totals_match else f"cache older than {STORE_CACHE_MAX_AGE_DAYS} days"
-        log(f"manyvids get_store_clips: DECISION = cache miss/stale ({reason}) for store {profile_id}, doing full re-crawl")
+    if total is None or (total and not fresh):
+        if cached:
+            return cached, None, True, None
+        raise RuntimeError(f"ManyVids store page could not be read: {url}")
+
+    if len(fresh) >= total:
+        clips = fresh  # whole store is on the page; drops deleted clips
     else:
-        log(f"manyvids get_store_clips: DECISION = no cache entry for store {profile_id}, doing full crawl")
-
-    clips = _mv_crawl_full_catalog(base_store_url, session, first_page_html, max_pages)
-    if not clips and cache and cache.get("clips"):
-        log(f"manyvids get_store_clips: crawl returned 0 clips for store {profile_id} but a non-empty "
-            f"cache entry exists ({len(cache['clips'])} clips) -- treating as a crawl failure, keeping "
-            f"the existing cache entry instead of overwriting it with an empty result")
-        return cache["clips"], None, True
-    new_entry = {"clips": clips, "mainTotal": main_total, "verticalTotal": vertical_total, "cachedAt": now}
-    return clips, new_entry, False
+        fresh_ids = {c["id"] for c in fresh}
+        clips = fresh + [c for c in cached if str(c.get("id")) not in fresh_ids]
+    return clips, {"clips": clips, "cachedAt": time.time()}, False, total
 
 
 def mv_store_url_for(profile_id):
@@ -978,7 +1014,7 @@ def mv_search(store_info, title_candidate, config, stash_url, api_key, proxy_url
     unified dispatch in main()) is responsible for persisting the cache
     update, same discipline as ManyVidsStashDB's match_clips_in_store."""
     profile_id = store_info["profileId"]
-    clips, new_cache_entry, catalog_stale = mv_get_store_clips(profile_id, config, proxy_url=proxy_url)
+    clips, new_cache_entry, catalog_stale, store_total = mv_get_store_clips(profile_id, config, proxy_url=proxy_url)
 
     norm_query = normalize(title_candidate)
     scored = []
@@ -1008,6 +1044,7 @@ def mv_search(store_info, title_candidate, config, stash_url, api_key, proxy_url
         "totalInStore": len(clips),
         "largeResultWarning": len(hits) > LARGE_RESULT_WARNING,
         "catalogStale": catalog_stale,
+        "catalogMissing": max((store_total or 0) - len(clips), 0),
         "hits": hits,
     }
     return result, new_cache_entry
@@ -2003,7 +2040,8 @@ def extract(clip_url, site, hit, proxy_url=""):
     else:
         raise RuntimeError(f"Unknown site {site!r} -- cannot extract")
 
-    thumbnail = scraped.get("thumbnail") or (hit or {}).get("thumbnail") or ""
+    thumbnail = (scraped.get("thumbnail") or (hit or {}).get("thumbnail")
+                 or scraped.pop("og_image", "") or "")
     session = _make_session(proxy_url)
     return {
         **scraped,

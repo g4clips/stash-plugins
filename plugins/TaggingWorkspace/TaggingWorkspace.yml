@@ -1,0 +1,12 @@
+# requires: SuperScrape
+name: TaggingWorkspace
+description: Works through the scenes on the current Scenes page one at a time, using SuperScrape in a docked side panel.
+version: "0.1.0"
+
+ui:
+  requires:
+    - SuperScrape
+  javascript:
+    - TaggingWorkspace.js
+  css:
+    - TaggingWorkspace.css

@@ -94,6 +94,7 @@
     if (site === "clips4sale") return "Clips4Sale";
     if (site === "goddesssnow") return "Goddess Snow";
     if (site === "stashdb") return "StashDB";
+    if (site === "manual") return "manual";
     return site || "?";
   }
 
@@ -209,7 +210,13 @@
   // miss/stale), which takes noticeably longer than a single live query --
   // pollSeconds is per-call so that path can ask for more time.
 
-  async function runTask(taskName, args, { pollSeconds = 90 } = {}) {
+  async function runTask(taskName, args, opts) {
+    ws?.onBusy(true);
+    try { return await runTaskNow(taskName, args, opts); }
+    finally { ws?.onBusy(false); }
+  }
+
+  async function runTaskNow(taskName, args, { pollSeconds = 90 } = {}) {
     const argsArray = Object.entries(args).map(([key, value]) => ({
       key,
       value: { str: typeof value === "string" ? value : JSON.stringify(value) },
@@ -541,8 +548,81 @@
     } catch (_) { /* header just stays without a name */ }
   }
 
+  // ── Workspace hooks (used by the TaggingWorkspace plugin) ───────────────
+  // ws is null for a normal Scrape button session, so nothing below changes it.
+  let ws = null;
+  const LAST_KEY = "superscrape.last"; // studio/performers last applied in a workspace
+
+  function readLast() {
+    try { return JSON.parse(localStorage.getItem(LAST_KEY)) || {}; } catch (_) { return {}; }
+  }
+
+  function saveLast(studio, performers) {
+    const last = readLast();
+    if (studio) last.studio = studio;
+    if (performers.length) last.performers = performers;
+    try { localStorage.setItem(LAST_KEY, JSON.stringify(last)); } catch (_) {}
+  }
+
+  // Visage has no public hook, so press its own menu item for the current frame.
+  async function identifyFrame() {
+    const toggle = document.querySelector("#operation-menu");
+    toggle?.click();
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      const item = [...document.querySelectorAll(".dropdown-item")].find(e => e.textContent.trim() === "Visage: Identify frame");
+      if (item) { item.click(); return; }
+    }
+    toggle?.click();
+    setError("Could not find Visage's \"Identify frame\" menu item. Is the Visage plugin enabled?");
+  }
+
+  // No StashDB match and no store to scrape: tag by hand, duplicate check first.
+  async function renderManual(sceneId) {
+    setError(""); setStatus("Checking for duplicates…");
+    try {
+      const current = await fetchCurrentScene(sceneId);
+      const cfg = await readConfig();
+      const opts = { markOrganized: !!cfg.markOrganizedDefault, addZzzUploadTag: !!cfg.addZzzUploadTagDefault, onBack: () => switchTab(sceneId, "scrape") };
+      const found = await runTask("Check Duplicates", {
+        scraped_title: current.title || "", performer_ids: (current.performers || []).map(p => p.id),
+        current_scene_id: sceneId, current_phashes: currentScenePhashes(current),
+      });
+      setStatus("");
+      const scrape = { scraped: {}, resolvedPerformers: [], resolvedStudio: null, resolvedTags: [] };
+      const args = [sceneId, current, null, null, { site: "manual" }, null, null, scrape, "", ""];
+      const dupes = (found.duplicates || []).filter(d => d.id !== sceneId);
+      if (dupes.length) renderDuplicates(...args, dupes, opts);
+      else renderApply(...args, opts);
+    } catch (e) {
+      setStatus(""); setError(e.message);
+    }
+  }
+
+  window.SuperScrape = {
+    open(sceneId, hooks) {
+      closeModal();
+      ws = hooks;
+      if (!readDock()) setDock("right");
+      openModal(sceneId);
+      const bar = document.createElement("div");
+      bar.id = "ss-wsbar";
+      document.getElementById("ss-box").appendChild(bar);
+      return bar;
+    },
+    close() { ws = null; closeModal(); },
+    manual: renderManual,
+    async confirmDelete(sceneId) {
+      const current = await fetchCurrentScene(sceneId);
+      renderDeleteConfirm(sceneId, current, () => switchTab(sceneId, "scrape"));
+    },
+  };
+
   function closeModal() {
     if (!getModal()) return;
+    const hooks = ws;
+    ws = null;
+    hooks?.onClose();
     getModal().remove();
     document.body.classList.remove("ss-docked-left", "ss-docked-right");
     window.dispatchEvent(new Event("resize"));
@@ -1415,6 +1495,7 @@
           await gql(`mutation($input: ScenesDestroyInput!) { scenesDestroy(input: $input) }`,
             { input: { ids: [sceneId], delete_file: deleteFileNow, delete_generated: deleteGenerated } });
           setStatus("");
+          if (ws) { ws.onDeleted(sceneId); return; }
           renderStepTracker(null);
           getContent().innerHTML = `<div class="ss-success">✓ Current scene${deleteFileNow ? " and file" : ""} deleted${deleteFileNow ? " from disk" : ""}.</div>`;
           setFooter(`<button id="ss-dupe-close" class="ss-btn ss-btn-primary">Close</button>`);
@@ -1444,14 +1525,14 @@
     renderStepTracker("apply", opts.stashDbStepShown);
     const scraped = scrapeOutput.scraped;
     const resolvedPerformers = scrapeOutput.resolvedPerformers || [];
-    const resolvedStudio = scrapeOutput.resolvedStudio;
+    let resolvedStudio = scrapeOutput.resolvedStudio;
     const currentBasename = (current.files || [])[0]?.basename || "";
 
-    const perfRowHtml = resolvedPerformers.length ? `
+    const perfRowHtml = (resolvedPerformers.length || ws) ? `
       <div class="ss-compare-row">
         <div class="ss-compare-label">Performers</div>
         <div class="ss-compare-current">${esc((current.performers || []).map(p => p.name).join(", ") || "—")}</div>
-        <div class="ss-compare-incoming">
+        <div class="ss-compare-incoming" id="ss-perf-incoming">
           ${resolvedPerformers.map(p => `
             <div class="ss-perf-row">
               <label class="ss-item-label">
@@ -1528,7 +1609,7 @@
       <div class="ss-compare-row">
         <div class="ss-compare-label">${esc(label)}</div>
         <div class="ss-compare-current">${esc(cur || "—")}</div>
-        <div class="ss-compare-incoming">${field === "studio" ? inc : esc(inc)}</div>
+        <div class="ss-compare-incoming"${field === "studio" ? ' id="ss-studio-incoming"' : ""}>${field === "studio" ? inc : esc(inc)}</div>
         <div class="ss-compare-toggle"><input type="checkbox" class="ss-field-chk" data-field="${field}" checked /></div>
       </div>`).join("");
 
@@ -1556,6 +1637,11 @@
         ${perfRowHtml}
         ${descriptionRowHtml}
       </div>
+      ${ws ? `
+        <div class="ss-row ss-ws-opts">
+          <label class="ss-item-label"><input type="checkbox" id="ss-ws-zzz" ${opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb) ? "checked" : ""} /><span>Add zzz-upload tag</span></label>
+          <label class="ss-item-label"><input type="checkbox" id="ss-ws-org" ${opts.markOrganized ? "checked" : ""} /><span>Mark Organized</span></label>
+        </div>` : ""}
       <div id="ss-tagpicker-wrap" class="ss-tags-block">
         <div id="ss-tags-head" class="ss-tags-head">
           <span class="ss-tags-title">Add tags</span>
@@ -1580,6 +1666,46 @@
 
     bindThumbHovers();
     renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags);
+    if (ws) addWorkspaceIcons();
+
+    // Paste-last and identify icons, at the right of the studio/performer rows.
+    function addWorkspaceIcons() {
+      const last = readLast();
+      const icon = (cellId, label, glyph, onClick) => {
+        const cell = document.getElementById(cellId);
+        if (!cell) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ss-btn ss-btn-secondary ss-ws-icon";
+        b.title = label;
+        b.setAttribute("aria-label", label);
+        b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${glyph}</svg>`;
+        b.onclick = onClick;
+        cell.appendChild(b);
+      };
+      const clipboard = '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/>';
+      icon("ss-studio-incoming", last.studio ? `Paste last studio: ${last.studio.name}` : "No studio applied yet", clipboard, () => {
+        if (!last.studio) return;
+        resolvedStudio = { ...last.studio, found: true };
+        const cell = document.getElementById("ss-studio-incoming");
+        cell.querySelector(".ss-perf-row")?.remove();
+        cell.childNodes.forEach(n => { if (n.nodeType === 3) n.textContent = ""; });
+        cell.insertAdjacentHTML("afterbegin", `<div class="ss-perf-row"><span>${esc(last.studio.name)} ${matchBadge(true)}</span></div>`);
+        document.querySelector('.ss-field-chk[data-field="studio"]').checked = true;
+      });
+      icon("ss-perf-incoming", "Identify performer from the current video frame (Visage)",
+        '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/>', identifyFrame);
+      const names = (last.performers || []).map(p => p.name).join(", ");
+      icon("ss-perf-incoming", names ? `Paste last performer: ${names}` : "No performer applied yet", clipboard, () => {
+        (last.performers || []).forEach(p => {
+          if (resolvedPerformers.some(r => r.localId === p.localId)) return;
+          resolvedPerformers.push({ ...p, found: true });
+          document.getElementById("ss-perf-incoming").insertAdjacentHTML("afterbegin",
+            `<div class="ss-perf-row"><label class="ss-item-label"><input type="checkbox" class="ss-perf-chk" data-name="${esc(p.name)}" checked /><span>${esc(p.name)} ${matchBadge(true)}</span></label></div>`);
+          document.querySelector('.ss-field-chk[data-field="performers"]').checked = true;
+        });
+      });
+    }
 
     // Whole-thumbnail click-to-select for the cover boxes -- the actual
     // selection state still lives on the hidden ss-cover-pick radios (so
@@ -1612,7 +1738,7 @@
       const scrapedForApply = detailsTextarea ? { ...scraped, description: detailsTextarea.value } : scraped;
       const selectedTagIds = getSelectedTagIds();
 
-      if (!Object.values(fieldChecks).some(Boolean) && !selPerfs.length && !selectedTagIds.length) {
+      if (!ws && !Object.values(fieldChecks).some(Boolean) && !selPerfs.length && !selectedTagIds.length) {
         setError("Select at least one field"); return;
       }
 
@@ -1625,11 +1751,18 @@
         const stashDbIds = (opts.viaStashDb && scrapeOutput?.remoteSiteId && opts.stashDbBox?.endpoint)
           ? { stash_id: scrapeOutput.remoteSiteId, endpoint: opts.stashDbBox.endpoint }
           : null;
-        const effectiveZzzUpload = opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb);
-        await applyToScene(sceneId, fieldChecks, selPerfs, scrapedForApply, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, opts.markOrganized, effectiveZzzUpload, stashDbIds);
+        const effectiveZzzUpload = ws ? document.getElementById("ss-ws-zzz").checked
+          : opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb);
+        const organized = ws ? document.getElementById("ss-ws-org").checked : opts.markOrganized;
+        await applyToScene(sceneId, fieldChecks, selPerfs, scrapedForApply, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, effectiveZzzUpload, stashDbIds);
         await bumpLastUsed(storeKey, storeInfo);
         setStatus("");
-        if (opts.onApplied) opts.onApplied(); else renderDone();
+        if (ws) {
+          saveLast(
+            fieldChecks.studio && resolvedStudio?.found ? { localId: resolvedStudio.localId, name: resolvedStudio.name } : null,
+            fieldChecks.performers ? resolvedPerformers.filter(p => p.localId && selPerfs.includes(p.name)).map(p => ({ localId: p.localId, name: p.name })) : []);
+          ws.onApplied();
+        } else if (opts.onApplied) opts.onApplied(); else renderDone();
       } catch (e) {
         setError(e.message);
         btn.disabled = false; btn.textContent = "Apply to Scene"; setStatus("");

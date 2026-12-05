@@ -589,3 +589,9 @@ body.ss-docked-right #ss-box { left: auto; right: 0; }
 body.ss-docked-left  #ss-box { left: 0; }
 body.ss-docked-left #ss-header,
 body.ss-docked-right #ss-header { cursor: default; }
+
+/* ── Tagging workspace extras ─────────────────────────────────────────── */
+#ss-wsbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem .8rem; border-top: 1px solid rgba(255,255,255,.15); }
+#ss-wsbar .ss-ws-pos { width: 100%; opacity: .8; }
+.ss-ws-icon { float: right; margin-left: .3rem; }
+.ss-ws-opts { gap: 1.2rem; margin: .5rem 0; }

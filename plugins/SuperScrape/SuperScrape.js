@@ -590,7 +590,11 @@
       });
       setStatus("");
       const guess = await findPerformerFromFilename(current);
-      const scrape = { scraped: {}, resolvedPerformers: guess ? [guess] : [], resolvedStudio: null, resolvedTags: [] };
+      // Current and incoming share one cell here, so start from what's saved.
+      const performers = (current.performers || []).map(p => ({ name: p.name, localId: p.id, found: true }));
+      if (guess && !performers.some(p => p.localId === guess.localId)) performers.push(guess);
+      const studio = current.studio ? { name: current.studio.name, localId: current.studio.id, found: true } : null;
+      const scrape = { scraped: {}, resolvedPerformers: performers, resolvedStudio: studio, resolvedTags: [] };
       const args = [sceneId, current, null, null, { site: "manual" }, null, null, scrape, "", ""];
       const dupes = (found.duplicates || []).filter(d => d.id !== sceneId);
       if (dupes.length) renderDuplicates(...args, dupes, opts);
@@ -625,6 +629,7 @@
       const bar = document.createElement("div");
       bar.id = "ss-wsbar";
       document.getElementById("ss-box").appendChild(bar);
+      bar.appendChild(document.getElementById("ss-footer")); // one toolbar
       return bar;
     },
     close() { ws = null; closeModal(); },
@@ -1556,7 +1561,7 @@
 
     const perfRowHtml = (resolvedPerformers.length || ws) ? `
       <div class="ss-compare-row">
-        <div class="ss-compare-label">Performers</div>
+        <div class="ss-compare-label" id="ss-perf-label">Performers</div>
         <div class="ss-compare-current">${esc((current.performers || []).map(p => p.name).join(", ") || "—")}</div>
         <div class="ss-compare-incoming" id="ss-perf-incoming">
           ${resolvedPerformers.map(p => `
@@ -1633,7 +1638,7 @@
 
     const scalarRowsHtml = scalarFields.map(([field, label, cur, inc]) => `
       <div class="ss-compare-row">
-        <div class="ss-compare-label">${esc(label)}</div>
+        <div class="ss-compare-label" id="ss-${field}-label">${esc(label)}</div>
         <div class="ss-compare-current">${esc(cur || "—")}</div>
         <div class="ss-compare-incoming"${field === "studio" ? ' id="ss-studio-incoming"' : ""}>${field === "studio" ? inc : esc(inc)}</div>
         <div class="ss-compare-toggle"><input type="checkbox" class="ss-field-chk" data-field="${field}" checked /></div>
@@ -1651,11 +1656,13 @@
       </div>` : "";
 
     getContent().innerHTML = `
-      <div class="ss-compare-table">
+      <div class="ss-compare-table${storeInfo.site === "manual" ? " ss-manual" : ""}">
         <div class="ss-compare-header">
           <div class="ss-compare-label"></div>
           <div class="ss-compare-current">Current</div>
-          <div class="ss-compare-incoming">Incoming (${siteLabel(storeInfo.site)})</div>
+          <div class="ss-compare-incoming">Incoming ${storeInfo.site === "stashdb" ? `<span class="ss-badge ss-badge-stashdb">StashDB</span>`
+            : storeInfo.site === "manual" ? `<span class="ss-badge ss-badge-source">Manual</span>`
+            : `(${esc(siteLabel(storeInfo.site))}) <span class="ss-badge ss-badge-source">Scraped</span>`}</div>
           <div class="ss-compare-toggle">Use</div>
         </div>
         ${imageRowHtml}
@@ -1663,17 +1670,13 @@
         ${perfRowHtml}
         ${descriptionRowHtml}
       </div>
-      ${ws ? `
-        <div class="ss-row ss-ws-opts">
-          <label class="ss-item-label"><input type="checkbox" id="ss-ws-zzz" ${opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb) ? "checked" : ""} /><span>Add zzz-upload tag</span></label>
-          <label class="ss-item-label"><input type="checkbox" id="ss-ws-org" ${opts.markOrganized ? "checked" : ""} /><span>Mark Organized</span></label>
-        </div>` : ""}
       <div id="ss-tagpicker-wrap" class="ss-tags-block">
         <div id="ss-tags-head" class="ss-tags-head">
           <span class="ss-tags-title">Add tags</span>
           <span id="ss-tags-chev" class="ss-tags-chev">▼</span>
         </div>
         <div id="ss-tags-body" class="ss-tags-body">
+          <div id="ss-ws-presets"></div>
           <div class="ss-row" style="margin-bottom:.4rem">
             <input id="ss-tag-filter" class="ss-input" type="text" placeholder="Filter tags…" />
             <button id="ss-tag-filter-clear" class="ss-btn ss-btn-secondary ss-btn-xs" type="button" style="display:none" title="Clear filter">✕</button>
@@ -1681,7 +1684,12 @@
           <div id="ss-tag-grid"><span class="ss-hint">Loading tags…</span></div>
         </div>
       </div>
-      <div id="ss-unmatched-wrap" class="ss-tags-block ss-unmatched-block" style="display:none"></div>`;
+      <div id="ss-unmatched-wrap" class="ss-tags-block ss-unmatched-block" style="display:none"></div>
+      ${ws ? `
+        <div class="ss-row ss-ws-opts">
+          <label class="ss-item-label"><input type="checkbox" id="ss-ws-zzz" ${opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb) ? "checked" : ""} /><span>Add zzz-upload tag</span></label>
+          <label class="ss-item-label"><input type="checkbox" id="ss-ws-org" ${opts.markOrganized ? "checked" : ""} /><span>Mark Organized</span></label>
+        </div>` : ""}`;
 
     setFooter(`
       <button id="ss-back2"   class="ss-btn ss-btn-secondary">← Back</button>
@@ -1691,8 +1699,142 @@
       <button id="ss-apply"   class="ss-btn ss-btn-primary">Apply to Scene</button>`);
 
     bindThumbHovers();
-    renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags);
-    if (ws) { addStudioPicker(); addWorkspaceIcons(); }
+    const tagsReady = renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags);
+    const fieldChanges = {}; // custom field -> new value, or null to remove
+    let syncPerformers = async () => {};
+    if (ws) { addStudioPicker(); addWorkspaceIcons(); addPresets(); watchScenePerformers(); }
+    if (ws && storeInfo.site === "manual") addPerformerPicker();
+
+    function addPerformerRef(p) {
+      if (resolvedPerformers.some(r => r.localId === p.localId)) return;
+      resolvedPerformers.push({ ...p, found: true });
+      document.getElementById("ss-perf-incoming").insertAdjacentHTML("afterbegin",
+        `<div class="ss-perf-row"><label class="ss-item-label"><input type="checkbox" class="ss-perf-chk" data-name="${esc(p.name)}" checked /><span>${esc(p.name)} ${matchBadge(true)}</span></label></div>`);
+      document.querySelector('.ss-field-chk[data-field="performers"]').checked = true;
+      selectPerformerTags(p);
+    }
+
+    async function selectPerformerTags(p) {
+      await tagsReady; // the picker resets the selection when it first draws
+      const ids = await computePreselectedTagIds([{ ...p, found: true }], []);
+      ids.forEach(id => {
+        _selectedTagIds.add(id);
+        document.querySelectorAll(`#ss-tag-grid .ss-tag-chip[data-id="${id}"]`).forEach(c => c.classList.add("ss-chip-on"));
+      });
+    }
+
+    // Visage saves a confirmed performer straight to the scene and has no
+    // event for it, so re-read the scene shortly after clicks, and before
+    // Apply so she is never overwritten by the panel's list.
+    function watchScenePerformers() {
+      const cell = document.getElementById("ss-perf-incoming");
+      const seen = new Set((current.performers || []).map(p => p.id));
+      syncPerformers = async () => {
+        try {
+          const d = await gql(`query($id: ID!) { findScene(id: $id) { performers { id name } } }`, { id: sceneId });
+          if (!cell.isConnected) return;
+          d.findScene.performers.filter(p => !seen.has(p.id)).forEach(p => {
+            seen.add(p.id);
+            const known = resolvedPerformers.find(r => r.localId === p.id);
+            if (!known) { addPerformerRef({ localId: p.id, name: p.name }); return; }
+            cell.querySelectorAll(".ss-perf-chk").forEach(c => { if (c.dataset.name === known.name) c.checked = true; });
+            selectPerformerTags(known);
+          });
+        } catch (_) { /* the next click tries again */ }
+      };
+      let pending;
+      const onClick = () => {
+        if (!cell.isConnected) { document.removeEventListener("click", onClick, true); return; }
+        clearTimeout(pending);
+        pending = setTimeout(syncPerformers, 1500);
+      };
+      document.addEventListener("click", onClick, true);
+    }
+
+    // Manual tagging: pick any local performer; each pick adds a ticked row.
+    async function addPerformerPicker() {
+      const cell = document.getElementById("ss-perf-incoming");
+      const select = document.createElement("select");
+      select.className = "ss-input";
+      select.setAttribute("aria-label", "Add performer");
+      select.add(new Option("", ""));
+      cell.appendChild(select);
+      select.onchange = () => {
+        if (!select.value) return;
+        addPerformerRef({ localId: select.value, name: select.selectedOptions[0].dataset.name });
+        select.value = "";
+      };
+      try {
+        const d = await gql(`{ findPerformers(filter: { per_page: -1, sort: "name" }) { performers { id name disambiguation } } }`);
+        d.findPerformers.performers.forEach(pf => {
+          const o = new Option(pf.disambiguation ? `${pf.name} (${pf.disambiguation})` : pf.name, pf.id);
+          o.dataset.name = pf.name;
+          select.add(o);
+        });
+      } catch (e) { setError(`Could not load performers: ${e.message}`); }
+    }
+
+    function setStudioRef(studio) {
+      resolvedStudio = { ...studio, found: true };
+      const picker = document.getElementById("ss-ws-studio");
+      if (picker) picker.value = "";
+      const cell = document.getElementById("ss-studio-incoming");
+      cell.querySelector(".ss-perf-row")?.remove();
+      cell.childNodes.forEach(n => { if (n.nodeType === 3) n.textContent = ""; });
+      cell.insertAdjacentHTML("afterbegin", `<div class="ss-perf-row"><span>${esc(studio.name)} ${matchBadge(true)}</span></div>`);
+      document.querySelector('.ss-field-chk[data-field="studio"]').checked = true;
+    }
+
+    // TagChips' groups and custom-field buttons. Unlike TagChips' own tab,
+    // nothing is written until Apply.
+    async function addPresets() {
+      const host = document.getElementById("ss-ws-presets");
+      try {
+        const [cfgData, sceneData] = await Promise.all([
+          gql(`{ configuration { plugins } }`),
+          gql(`query($id: ID!) { findScene(id: $id) { custom_fields } }`, { id: sceneId }),
+        ]);
+        const chips = cfgData.configuration.plugins?.TagChips || {};
+        const values = { ...(sceneData.findScene.custom_fields || {}) };
+        const section = (title, items, render) => {
+          if (!items.length) return;
+          host.insertAdjacentHTML("beforeend", `<p class="ss-cat-heading">${title}</p><hr class="ss-cat-divider" />`);
+          const grid = document.createElement("div");
+          grid.className = "ss-tag-grid";
+          items.forEach(item => {
+            const chip = document.createElement("span");
+            chip.className = "ss-tag-chip";
+            chip.textContent = chip.title = item.label;
+            render(chip, item);
+            grid.appendChild(chip);
+          });
+          host.appendChild(grid);
+        };
+        section("Groups", chips.groups || [], (chip, g) => {
+          chip.onclick = () => {
+            (g.memberTagIds || []).forEach(id => {
+              _selectedTagIds.add(id);
+              document.querySelectorAll(`#ss-tag-grid .ss-tag-chip[data-id="${id}"]`).forEach(c => c.classList.add("ss-chip-on"));
+            });
+            if (g.performerId) addPerformerRef({ localId: g.performerId, name: g.performerLabel || `Performer ${g.performerId}` });
+            if (g.studioId) setStudioRef({ localId: g.studioId, name: g.studioLabel || `Studio ${g.studioId}` });
+            chip.classList.add("ss-chip-on");
+          };
+        });
+        const buttons = (chips.fieldButtons || []).filter(b => (b.entities || ["scene"]).includes("scene"));
+        section("Fields", buttons, (chip, b) => {
+          chip.dataset.key = b.key;
+          chip.dataset.value = b.value;
+          chip.classList.toggle("ss-chip-on", String(values[b.key]) === b.value);
+          chip.onclick = () => {
+            const on = String(values[b.key]) !== b.value;
+            if (on) values[b.key] = b.value; else delete values[b.key];
+            fieldChanges[b.key] = on ? b.value : null;
+            host.querySelectorAll("[data-key]").forEach(c => c.classList.toggle("ss-chip-on", String(values[c.dataset.key]) === c.dataset.value));
+          };
+        });
+      } catch (e) { setError(`Could not load TagChips groups and fields: ${e.message}`); }
+    }
 
     // Every local studio, blank by default (blank keeps the scraped/current one).
     async function addStudioPicker() {
@@ -1729,31 +1871,23 @@
         b.setAttribute("aria-label", label);
         b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${glyph}</svg>`;
         b.onclick = onClick;
-        cell.appendChild(b);
+        let row = cell.querySelector(".ss-ws-icons");
+        if (!row) {
+          row = document.createElement("div");
+          row.className = "ss-ws-icons";
+          cell.appendChild(row);
+        }
+        row.appendChild(b);
       };
       const clipboard = '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/>';
-      icon("ss-studio-incoming", last.studio ? `Paste last studio: ${last.studio.name}` : "No studio applied yet", clipboard, () => {
-        if (!last.studio) return;
-        resolvedStudio = { ...last.studio, found: true };
-        const picker = document.getElementById("ss-ws-studio");
-        if (picker) picker.value = "";
-        const cell = document.getElementById("ss-studio-incoming");
-        cell.querySelector(".ss-perf-row")?.remove();
-        cell.childNodes.forEach(n => { if (n.nodeType === 3) n.textContent = ""; });
-        cell.insertAdjacentHTML("afterbegin", `<div class="ss-perf-row"><span>${esc(last.studio.name)} ${matchBadge(true)}</span></div>`);
-        document.querySelector('.ss-field-chk[data-field="studio"]').checked = true;
+      icon("ss-studio-label", last.studio ? `Paste last studio: ${last.studio.name}` : "No studio applied yet", clipboard, () => {
+        if (last.studio) setStudioRef(last.studio);
       });
-      icon("ss-perf-incoming", "Identify performer from the current video frame (Visage)",
+      icon("ss-perf-label", "Identify performer from the current video frame (Visage)",
         '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/>', identifyFrame);
       const names = (last.performers || []).map(p => p.name).join(", ");
-      icon("ss-perf-incoming", names ? `Paste last performer: ${names}` : "No performer applied yet", clipboard, () => {
-        (last.performers || []).forEach(p => {
-          if (resolvedPerformers.some(r => r.localId === p.localId)) return;
-          resolvedPerformers.push({ ...p, found: true });
-          document.getElementById("ss-perf-incoming").insertAdjacentHTML("afterbegin",
-            `<div class="ss-perf-row"><label class="ss-item-label"><input type="checkbox" class="ss-perf-chk" data-name="${esc(p.name)}" checked /><span>${esc(p.name)} ${matchBadge(true)}</span></label></div>`);
-          document.querySelector('.ss-field-chk[data-field="performers"]').checked = true;
-        });
+      icon("ss-perf-label", names ? `Paste last performer: ${names}` : "No performer applied yet", clipboard, () => {
+        (last.performers || []).forEach(addPerformerRef);
       });
     }
 
@@ -1780,6 +1914,7 @@
       document.querySelectorAll(".ss-field-chk,.ss-perf-chk").forEach(c => { c.checked = false; });
 
     document.getElementById("ss-apply").onclick = async () => {
+      await syncPerformers();
       const fieldChecks = {};
       document.querySelectorAll(".ss-field-chk").forEach(cb => { fieldChecks[cb.dataset.field] = cb.checked; });
       const selPerfs = [...document.querySelectorAll(".ss-perf-chk:checked")].map(cb => cb.dataset.name);
@@ -1805,6 +1940,13 @@
           : opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb);
         const organized = ws ? document.getElementById("ss-ws-org").checked : opts.markOrganized;
         await applyToScene(sceneId, fieldChecks, selPerfs, scrapedForApply, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, effectiveZzzUpload, stashDbIds);
+        const changed = Object.entries(fieldChanges);
+        if (changed.length) {
+          await gql(`mutation U($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`, { input: { id: sceneId, custom_fields: {
+            partial: Object.fromEntries(changed.filter(([, v]) => v !== null)),
+            remove: changed.filter(([, v]) => v === null).map(([k]) => k),
+          } } });
+        }
         await bumpLastUsed(storeKey, storeInfo);
         setStatus("");
         if (ws) {

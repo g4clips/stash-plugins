@@ -593,5 +593,12 @@ body.ss-docked-right #ss-header { cursor: default; }
 /* ── Tagging workspace extras ─────────────────────────────────────────── */
 #ss-wsbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem .8rem; border-top: 1px solid rgba(255,255,255,.15); }
 #ss-wsbar .ss-ws-pos { width: 100%; opacity: .8; }
-.ss-ws-icon { float: right; margin-left: .3rem; }
+#ss-wsbar > #ss-footer { order: 10; margin-left: auto; padding: 0; background: none; border: 0; }
+#ss-wsbar #ss-back2, #ss-wsbar #ss-selall, #ss-wsbar #ss-selnone { display: none; }
+#ss-studio-label, #ss-perf-label { flex-direction: column; gap: .35rem; }
+.ss-ws-icons { display: flex; gap: .3rem; }
+.ss-manual #ss-studio-label + .ss-compare-current, .ss-manual #ss-perf-label + .ss-compare-current { display: none; }
+.ss-manual #ss-studio-incoming, .ss-manual #ss-perf-incoming { grid-column: span 2; }
+.ss-badge-source { background: rgba(13,110,253,.18); color: #8ab8ff; border: 1px solid rgba(13,110,253,.35); }
+#ss-ws-presets .ss-tag-grid { margin-bottom: .6rem; }
 .ss-ws-opts { gap: 1.2rem; margin: .5rem 0; }

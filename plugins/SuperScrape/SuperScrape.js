@@ -97,6 +97,15 @@
     return site || "?";
   }
 
+  // Image URLs fetched by the Python task point at the address IT used to reach
+  // Stash (localhost), which the browser can't load. Keep only path + query so
+  // they resolve against the address the browser is on.
+  function toBrowserUrl(url) {
+    if (!url) return url;
+    const u = new URL(url, window.location.origin);
+    return u.pathname + u.search;
+  }
+
   // Shared hover-enlarge thumbnail markup (mirrors IWantClipsStashDB.js/
   // ManyVidsStashDB.js's .*-thumb-wrap/#*-hover-preview pattern).
   function thumbWithHover(url, thumbClass) {
@@ -1207,7 +1216,7 @@
 
     const cardsHtml = dupes.map((d, i) => {
       const size = fmtSize((d.files || [])[0]?.size);
-      const thumb = d.paths?.screenshot;
+      const thumb = toBrowserUrl(d.paths?.screenshot);
       const groupLabels = (d.groups || []).map(g => g.group.name + (g.scene_index ? ` #${g.scene_index}` : "")).join(", ");
       return `
         <div class="ss-dupe-card">

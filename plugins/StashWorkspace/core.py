@@ -163,7 +163,7 @@ def resolve_record(ctx, record):
     ids = [p["localId"] for p in record["resolvedPerformers"] if p.get("localId")]
     local = {}
     if ids:
-        d = ctx.gql("query($ids: [ID!]) { findPerformers(performer_ids: $ids, filter: { per_page: -1 }) { performers { id gender } } }",
+        d = ctx.gql("query($ids: [ID!]) { findPerformers(ids: $ids, filter: { per_page: -1 }) { performers { id gender } } }",
                     {"ids": ids})
         local = {p["id"]: p.get("gender") for p in d["findPerformers"]["performers"]}
     for p in record["resolvedPerformers"]:

@@ -87,6 +87,16 @@ def is_clip_url(url):
     return False
 
 
+def _date(value):
+    """Store dates come as text or, from iWantClips search, a Unix time."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+        import datetime
+        return datetime.datetime.utcfromtimestamp(int(value)).strftime("%Y-%m-%d")
+    return value
+
+
 def _record(site, store, fields, url, needs_scrape, hit=None):
     return {
         "source": ID,
@@ -100,9 +110,10 @@ def _record(site, store, fields, url, needs_scrape, hit=None):
         "studioName": (store or {}).get("displayName", ""),
         "scraped": {
             "title": fields.get("title", ""),
-            "date": fields.get("date") or fields.get("publishDate") or None,
+            "date": _date(fields.get("date") or fields.get("publishDate")),
             "description": fields.get("description", ""),
-            "performers": fields.get("performers") or [],
+            # Search hits carry no performers; the store's own name stands in.
+            "performers": fields.get("performers") or ([(store or {}).get("displayName")] if needs_scrape and (store or {}).get("displayName") else []),
             "keywords": fields.get("keywords") or [],
             "urls": [url] if url else [],
             "thumbnailIsGif": fields.get("thumbnailIsGif", False),

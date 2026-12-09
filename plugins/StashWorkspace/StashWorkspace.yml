@@ -1,7 +1,7 @@
 # requires: SuperScrape
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata from many sources (Data18, StashDB, ThePornDB, iWantClips, ManyVids, Clips4Sale, goddesssnow), for single scenes, a page of scenes, or a group's virtual scenes.
-version: "0.2.0"
+version: "0.2.1"
 
 exec:
   - python

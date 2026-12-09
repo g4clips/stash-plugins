@@ -529,7 +529,7 @@
       // Store studios are performer names, so search performer + title instead.
       if (ref.source === "stores" && !q.term) q.term = [ref.scraped.performers?.[0] || ref.studioName, ref.scraped.title].filter(Boolean).join(" ");
     }
-    if (q.term || q.remote_id) delete q.phash;
+    if (extra.term || extra.remote_id) delete q.phash; // you searched for something specific
     return q;
   }
 

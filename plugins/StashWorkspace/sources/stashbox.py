@@ -77,7 +77,7 @@ class StashBoxSource:
                          {"id": query["remote_id"]})
             return [self.to_record(ctx, d["findScene"])] if d.get("findScene") else []
         # A file's phash finds the exact scene, as Stash's own scraper does.
-        if query.get("phash") and not query.get("term"):
+        if query.get("phash"):
             d = self.gql(ctx, f"""query($fp: [[FingerprintQueryInput!]!]!) {{
                 findScenesBySceneFingerprints(fingerprints: $fp) {{ {SCENE_FIELDS} }} }}""",
                          {"fp": [[{"hash": query["phash"], "algorithm": "PHASH"}]]})

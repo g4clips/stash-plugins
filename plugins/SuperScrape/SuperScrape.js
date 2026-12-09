@@ -674,6 +674,7 @@
         };
         const storeInfo = { site: record.source || "manual", displayName: record.sourceLabel || "" };
         renderApply(sceneId, current, null, null, storeInfo, null, null, record, record.contentUrl || "", record.thumbnail || "", opts);
+        renderStepTracker(null); // the Parse/Match/Search steps are SuperScrape's own flow
       } catch (e) {
         setStatus(""); setError(e.message);
       }

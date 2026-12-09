@@ -15,6 +15,7 @@ LABEL = "Data18"
 KIND = "group"
 CACHE_KEY = "data18MovieCache"
 CACHE_MAX_AGE = 14 * 24 * 3600
+CACHE_VERSION = 2  # bump when the cached movie shape changes
 
 
 def available(ctx):
@@ -95,13 +96,19 @@ def scrape_movie(ctx, url):
             if src and "pixel.jpg" not in src:
                 image = src if src.startswith("http") else f"https:{src}"
         b = block.find("b")
-        length_text, length = "", None
+        length_text, length, start_s, end_s = "", None, None, None
         performers = []
         for p in block.find_all("p"):
             text = p.get_text(" ", strip=True)
             if not length_text and re.search(r"\d{1,2}:\d{2}", text):
                 length_text = re.sub(r"^\s*Length:?\s*", "", text, flags=re.I)
-                length = hms_to_seconds(text)
+                # Either a range in the movie ("00:00:07 - 00:34:22") or a length.
+                times = re.findall(r"\d{1,2}:\d{2}:\d{2}", text)
+                if len(times) >= 2:
+                    start_s, end_s = hms_to_seconds(times[0]), hms_to_seconds(times[1])
+                    length = end_s - start_s
+                else:
+                    length = hms_to_seconds(text)
                 continue
             if text and not performers:
                 performers = [n.strip() for n in text.split(",") if n.strip()]
@@ -112,9 +119,12 @@ def scrape_movie(ctx, url):
             "performers": performers,
             "lengthText": length_text,
             "lengthSeconds": length,
+            "startSeconds": start_s,  # where the scene sits in the movie, when Data18 says
+            "endSeconds": end_s,
             "image": image,
         })
-    total = sum(s["lengthSeconds"] or 0 for s in scenes) or None
+    total = (scenes[-1]["endSeconds"] if scenes and scenes[-1].get("endSeconds")
+             else sum(s["lengthSeconds"] or 0 for s in scenes) or None)
     return {"movieUrl": url, "movieTitle": movie_title, "movieImage": movie_image,
             "scenes": scenes, "totalSeconds": total}
 
@@ -214,7 +224,7 @@ def _cache(ctx):
 
 def _cached_movie(ctx, group_id, url):
     entry = _cache(ctx).get(str(group_id)) if group_id else None
-    if entry and entry.get("movieUrl") == url and time.time() - entry.get("cachedAt", 0) < CACHE_MAX_AGE:
+    if entry and entry.get("v") == CACHE_VERSION and entry.get("movieUrl") == url and time.time() - entry.get("cachedAt", 0) < CACHE_MAX_AGE:
         return entry
     return None
 
@@ -223,7 +233,7 @@ def _save_movie(ctx, group_id, movie):
     if not group_id:
         return
     cache = _cache(ctx)
-    cache[str(group_id)] = {**movie, "cachedAt": int(time.time())}
+    cache[str(group_id)] = {**movie, "cachedAt": int(time.time()), "v": CACHE_VERSION}
     ctx.write_plugin_config({CACHE_KEY: cache})
 
 

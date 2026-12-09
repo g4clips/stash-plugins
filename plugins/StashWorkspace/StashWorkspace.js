@@ -327,14 +327,16 @@
     // The newest virtual scene is the "open" one: it runs until the next mark.
     const openIdx = Math.max(vs.length, 1);
     const finished = isClosed(group.id) || (d18.length ? vs.length >= d18.length : false);
-    // Data18's lengths added up give a time near the open scene's end.
+    // Where Data18 says the next scene starts (or the open scene's lengths
+    // added up), to jump close to the boundary.
     const cum = []; d18.reduce((t, x, i) => (cum[i] = t + (x.lengthSeconds || 0)), 0);
-    const expectedEnd = d18.length && openIdx < d18.length ? cum[openIdx - 1] : null;
+    const expectedEnd = d18.length && openIdx < d18.length
+      ? (d18[openIdx].startSeconds ?? cum[openIdx - 1]) : null;
 
     const d18Rows = d18.map((x, i) => {
       const v = vs.find(y => y.index === x.sceneIndex);
       const state = v ? (isDone(v) ? `<span class="sw-ok">✓ complete</span>` : `<span class="sw-todo">created</span>`) : `<span class="sw-muted">not created</span>`;
-      return `<tr><td>${x.sceneIndex}</td><td>${esc(x.lengthText || fmt(x.lengthSeconds))}</td><td>${esc(x.performers.join(", "))}</td><td>${state}</td></tr>`;
+      return `<tr><td>${x.sceneIndex}</td><td title="${esc(x.lengthText)}">${x.startSeconds != null ? `${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : esc(x.lengthText || fmt(x.lengthSeconds))}</td><td>${esc(x.performers.join(", "))}</td><td>${state}</td></tr>`;
     }).join("");
 
     const vsRows = vs.map(v => `
@@ -355,7 +357,7 @@
             <div class="sw-d18-sum"><b>Data18:</b> ${d18.length} scenes · ${fmt(movie.totalSeconds)} total
               ${movie.fromCache ? `<button class="ss-btn ss-btn-secondary ss-btn-xs" id="sw-d18-refresh" type="button">Refresh</button>` : ""}
               <a href="${esc(movie.movieUrl)}" target="_blank" rel="noopener">open ↗</a></div>
-            <table class="sw-table"><thead><tr><th>#</th><th>Length</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
+            <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
           </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
 
         ${allDone ? `<div class="ss-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
@@ -365,7 +367,7 @@
           <div class="sw-sub">Create virtual scenes${d18.length ? ` (${vs.length} of ${d18.length} created)` : ""}</div>
           <p class="ss-hint">Scrub to where scene ${openIdx} ends and scene ${openIdx + 1} starts, then mark it.${d18.length ? ` The last scene runs to the end of the file, so ${d18.length} scenes need ${d18.length - 1} marks.` : ""} Player: <b id="sw-now">${fmt(playerTime())}</b></p>
           <div class="sw-create-btns">
-            ${expectedEnd != null ? `<button class="ss-btn ss-btn-secondary" id="sw-jump" type="button" title="Data18's lengths add up to ${fmt(expectedEnd)}">Jump near end (${fmt(expectedEnd)})</button>` : ""}
+            ${expectedEnd != null ? `<button class="ss-btn ss-btn-secondary" id="sw-jump" type="button" title="Where Data18 says scene ${openIdx + 1} starts">Jump to Data18's boundary (${fmt(expectedEnd)})</button>` : ""}
             <button class="ss-btn ss-btn-primary" id="sw-mark" type="button">Mark end of scene ${openIdx}</button>
             <button class="ss-btn ss-btn-secondary" id="sw-last" type="button">🏁 This is the last scene</button>
           </div>

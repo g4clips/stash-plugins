@@ -151,10 +151,12 @@
 
   // ── Create performer/studio in local Stash (name only) ─────────────────────
 
-  async function createPerformerInStash(name) {
+  async function createPerformerInStash(name, gender) {
+    const input = { name };
+    if (gender) input.gender = gender; // from the source (stash-boxes know it)
     const result = await gql(
       `mutation($input: PerformerCreateInput!) { performerCreate(input: $input) { id name } }`,
-      { input: { name } }
+      { input }
     );
     if (!result.performerCreate) throw new Error("Create mutation returned no result");
     return result.performerCreate;
@@ -408,6 +410,7 @@
           viaStashDb: !!(record.remoteSiteId && record.endpoint),
           stashDbBox: record.endpoint ? { endpoint: record.endpoint } : null,
           onBack: extra.onBack,
+          skipMale: !!extra.skipMale, // male performers start unticked
         };
         const storeInfo = { site: record.source === "manual" ? "manual" : (record.remoteSiteId ? "stashdb" : (record.sourceLabel || record.source)) };
         renderApply(sceneId, current, null, null, storeInfo, null, null, record, record.contentUrl || "", record.thumbnail || "", opts);
@@ -642,8 +645,8 @@
           ${resolvedPerformers.map(p => `
             <div class="swp-perf-row">
               <label class="swp-item-label">
-                <input type="checkbox" class="swp-perf-chk" data-name="${esc(p.name)}" ${p.found ? "checked" : ""} />
-                <span>${esc(p.name)} ${matchBadge(p.found)}</span>
+                <input type="checkbox" class="swp-perf-chk" data-name="${esc(p.name)}" ${p.found && !(opts.skipMale && p.gender === "MALE") ? "checked" : ""} />
+                <span>${esc(p.name)}${p.gender === "MALE" ? ` <span class="swp-hint">(male)</span>` : ""} ${matchBadge(p.found)}</span>
               </label>
               ${!p.found ? `
                 <button class="swp-btn swp-btn-secondary swp-btn-xs swp-perf-create" data-name="${esc(p.name)}" type="button">Create in Stash</button>
@@ -1044,12 +1047,12 @@
         const msgEl = row?.querySelector(".swp-perf-inline-msg");
         btn.disabled = true; btn.textContent = "Creating…";
         try {
-          const created = await createPerformerInStash(name);
           const entry = resolvedPerformers.find(p => p.name === name);
+          const created = await createPerformerInStash(name, entry?.gender);
           if (entry) { entry.localId = created.id; entry.found = true; }
           const chk = row?.querySelector(".swp-perf-chk");
           const badge = row?.querySelector(".swp-badge");
-          if (chk) chk.checked = true;
+          if (chk) chk.checked = !(opts.skipMale && entry?.gender === "MALE");
           if (badge) badge.outerHTML = matchBadge(true);
           btn.style.display = "none";
           if (msgEl) { msgEl.className = "swp-perf-inline-msg swp-msg-ok"; msgEl.textContent = "✓ Created"; }

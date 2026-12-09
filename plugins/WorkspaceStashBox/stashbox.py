@@ -11,7 +11,7 @@ SCENE_FIELDS = """
   urls { url }
   images { url }
   studio { name }
-  performers { performer { name } as }
+  performers { performer { name gender } as }
   tags { name }
 """
 
@@ -60,6 +60,8 @@ class StashBoxSource:
                 "performers": [p.get("as") or p["performer"]["name"] for p in (s.get("performers") or []) if p.get("performer")],
                 "keywords": [t["name"] for t in (s.get("tags") or []) if t.get("name")],
                 "urls": [u["url"] for u in (s.get("urls") or [])],
+                "performerGenders": {(p.get("as") or p["performer"]["name"]): p["performer"].get("gender")
+                                     for p in (s.get("performers") or []) if p.get("performer")},
             },
         }
 

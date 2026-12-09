@@ -39,6 +39,7 @@
       raw: c,
       virtualTitleTemplate: (c.virtualTitleTemplate || "").trim() || DEFAULT_TEMPLATE,
       keepVirtualTitles: !!c.keepVirtualTitles,
+      skipMalePerformers: !!c.skipMalePerformers,
       markOrganizedDefault: !!c.markOrganizedDefault,
       addZzzUploadTagDefault: !!c.addZzzUploadTagDefault,
     };
@@ -737,6 +738,7 @@
       return out;
     };
     sc.keywords = pool("keywords");
+    sc.performerGenders = Object.assign({}, ...picks.map(r => r.scraped.performerGenders || {}));
     sc.urls = [...new Set(picks.flatMap(r => [r.contentUrl, ...(r.scraped.urls || [])]).filter(Boolean))];
     return {
       source: lead.source, sourceLabel: picks.map(r => r.sourceLabel).join(" + "),
@@ -808,6 +810,7 @@
       // Virtual scenes keep their group-style title ("Heatwave #2 - Scene 1")
       // when that setting is on; tick Title on the apply screen to override.
       skipFields: settings.keepVirtualTitles && isVirtual(scene) ? ["title"] : [],
+      skipMale: settings.skipMalePerformers,
       // zzz-upload starts ticked when nothing came from stashdb.org (other
       // stash-boxes don't count), so the scene can be submitted there later.
       addZzzUploadTag: [...(record.stashIds || []), { endpoint: record.endpoint || "" }]
@@ -882,6 +885,8 @@
         <label class="swp-item-label"><input type="checkbox" id="sw-set-keep" ${st.keepVirtualTitles ? "checked" : ""} />
           <span>Keep that title when applying metadata (Title starts unticked on the apply screen)</span></label>
         <div class="sw-sub">Apply screen defaults</div>
+        <label class="swp-item-label"><input type="checkbox" id="sw-set-male" ${st.skipMalePerformers ? "" : "checked"} />
+          <span>Add male performers (when unticked, male performers start unticked)</span></label>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-org" ${st.markOrganizedDefault ? "checked" : ""} /><span>Mark Organized</span></label>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-zzz" ${st.addZzzUploadTagDefault ? "checked" : ""} />
           <span>Add zzz-upload even when the scene is on StashDB (it is always ticked when it isn't)</span></label>
@@ -901,6 +906,7 @@
           ...cur,
           virtualTitleTemplate: tpl.value.trim() || DEFAULT_TEMPLATE,
           keepVirtualTitles: document.getElementById("sw-set-keep").checked,
+          skipMalePerformers: !document.getElementById("sw-set-male").checked,
           markOrganizedDefault: document.getElementById("sw-set-org").checked,
           addZzzUploadTagDefault: document.getElementById("sw-set-zzz").checked,
         } });

@@ -1,6 +1,6 @@
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (StashWorkspace - Data18, - Stash-box, - Store Sites).
-version: "0.4.0"
+version: "0.5.0"
 
 exec:
   - python
@@ -25,6 +25,10 @@ settings:
   keepVirtualTitles:
     displayName: Keep virtual scene titles
     description: When applying metadata to a virtual scene, leave its title alone (Title starts unticked on the apply screen).
+    type: BOOLEAN
+  skipMalePerformers:
+    displayName: Leave out male performers
+    description: Male performers start unticked on the apply screen (gender from your Stash, or from the stash-box for new performers).
     type: BOOLEAN
   markOrganizedDefault:
     displayName: Mark Organized by default

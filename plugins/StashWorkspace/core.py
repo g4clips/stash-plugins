@@ -158,6 +158,16 @@ def resolve_record(ctx, record):
     sc = record.get("scraped") or {}
     record["resolvedPerformers"] = [resolve_performer(p, ctx.stash_url, ctx.api_key)
                                     for p in (sc.get("performers") or [])]
+    # Gender: your Stash's for known performers, else the source's (stash-boxes).
+    genders = sc.get("performerGenders") or {}
+    ids = [p["localId"] for p in record["resolvedPerformers"] if p.get("localId")]
+    local = {}
+    if ids:
+        d = ctx.gql("query($ids: [ID!]) { findPerformers(performer_ids: $ids, filter: { per_page: -1 }) { performers { id gender } } }",
+                    {"ids": ids})
+        local = {p["id"]: p.get("gender") for p in d["findPerformers"]["performers"]}
+    for p in record["resolvedPerformers"]:
+        p["gender"] = local.get(p.get("localId")) or genders.get(p["name"])
     # The lead source's studio first; if Stash doesn't know it, the other
     # sources' studio names (studioCandidates) in order.
     names = [record.get("studioName") or ""] + [n for n in (record.get("studioCandidates") or []) if n]

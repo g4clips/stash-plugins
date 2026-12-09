@@ -532,7 +532,7 @@
       for (const x of auto.filter(x => x.role === "store")) {
         if (work.query.filename || work.query.performers.length) await searchSource(x.id, { auto: true });
       }
-      for (const x of auto.filter(x => x.role === "box")) await searchSource(x.id);
+      for (const x of auto.filter(x => x.role === "box")) await searchSource(x.id, { auto: true });
     } catch (e) { h.setStatus(""); h.setError(e.message); }
   }
 
@@ -675,7 +675,7 @@
       work.picked[src] = work.picked[src] === r ? null : r;
       drawSources();
       // A new Data18 or store pick changes what the stash-boxes should look for.
-      if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id));
+      if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id, { auto: true }));
     });
     h.content().querySelectorAll(".sw-unpick").forEach(b => b.onclick = () => { work.picked[b.dataset.src] = null; drawSources(); });
     h.content().querySelectorAll(".sw-go").forEach(b => b.onclick = () => {

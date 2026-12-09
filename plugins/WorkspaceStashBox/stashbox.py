@@ -27,7 +27,10 @@ class StashBoxSource:
         self.ID = next((sid for host, sid in KNOWN if host in ep), None) \
             or "box-" + re.sub(r"[^a-z0-9]+", "-", (box.get("name") or ep).lower()).strip("-")
         self.LABEL = box.get("name") or ep
-        self.AUTO = self.ID == "stashdb"  # others: Search button
+        # Searched when a scene opens: StashDB fully; the others by fingerprint
+        # only (cheap and exact), with their Search button for text search.
+        self.AUTO = True
+        self.PRIMARY = self.ID == "stashdb"
 
     def available(self, ctx):
         return bool(self.box.get("endpoint"))
@@ -80,6 +83,8 @@ class StashBoxSource:
                 for r in out:
                     r["matchType"] = "fingerprint"
                 return out
+        if query.get("auto") and not self.PRIMARY:
+            return {"records": [], "notes": ["No fingerprint match. Search to look it up by name."] if query.get("phash") else []}
         term = (query.get("term") or "").strip() or self.build_term(query)
         if not term:
             return []

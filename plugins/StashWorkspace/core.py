@@ -158,7 +158,16 @@ def resolve_record(ctx, record):
     sc = record.get("scraped") or {}
     record["resolvedPerformers"] = [resolve_performer(p, ctx.stash_url, ctx.api_key)
                                     for p in (sc.get("performers") or [])]
-    record["resolvedStudio"] = resolve_studio(record.get("studioName") or "", ctx.stash_url, ctx.api_key)
+    # The lead source's studio first; if Stash doesn't know it, the other
+    # sources' studio names (studioCandidates) in order.
+    names = [record.get("studioName") or ""] + [n for n in (record.get("studioCandidates") or []) if n]
+    record["resolvedStudio"] = None
+    for n in names:
+        found = resolve_studio(n, ctx.stash_url, ctx.api_key)
+        if record["resolvedStudio"] is None or found.get("found"):
+            record["resolvedStudio"] = found
+        if found.get("found"):
+            break
     record["resolvedTags"] = resolve_tags(sc.get("keywords") or [], ctx.stash_url, ctx.api_key)
     return record
 

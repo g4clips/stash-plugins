@@ -727,6 +727,7 @@
       remoteSiteId: lead.remoteSiteId, endpoint: lead.endpoint,
       stashIds: picks.filter(r => r.remoteSiteId && r.endpoint).map(r => ({ stash_id: r.remoteSiteId, endpoint: r.endpoint })),
       contentUrl: lead.contentUrl, thumbnail, studioName, scraped: sc, fieldSources: from,
+      studioCandidates: rest.map(r => r.studioName).filter(Boolean),
     };
   }
 

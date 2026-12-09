@@ -1,7 +1,7 @@
 # requires: StashWorkspace
-name: Workspace - Stash-box
+name: StashWorkspace - Stash-box
 description: Stash-box source for StashWorkspace -- StashDB, ThePornDB and every other stash-box set up in Stash (fingerprint first, then search).
-version: "0.1.1"
+version: "0.1.2"
 
 exec:
   - python

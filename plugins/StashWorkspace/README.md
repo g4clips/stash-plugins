@@ -19,9 +19,9 @@ Install the sources you want; the workspace finds them at runtime:
 
 | Plugin | Sources |
 |---|---|
-| Workspace - Data18 | Data18 movies (scene list + time ranges) and scenes |
-| Workspace - Stash-box | every stash-box set up in Stash (StashDB, ThePornDB, ...) |
-| Workspace - Store Sites | iWantClips, ManyVids, Clips4Sale, goddesssnow (+ Known Stores tab) |
+| StashWorkspace - Data18 | Data18 movies (scene list + time ranges) and scenes |
+| StashWorkspace - Stash-box | every stash-box set up in Stash (StashDB, ThePornDB, ...) |
+| StashWorkspace - Store Sites | iWantClips, ManyVids, Clips4Sale, goddesssnow (+ Known Stores tab) |
 
 A new source is a new plugin: copy `wsource.py` from any of them, write a
 module with `ID`, `LABEL`, `ROLE` (`group` / `box` / `store`),

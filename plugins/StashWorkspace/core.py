@@ -1,6 +1,6 @@
 """StashWorkspace core helpers: local Stash access, resolving scraped names
 against local Stash, and the likely-duplicate check. Sources live in their
-own plugins (Workspace - Data18 / Stash-box / Store Sites); see their wsource.py.
+own plugins (StashWorkspace - Data18 / Stash-box / Store Sites); see their wsource.py.
 
 Every source returns records in one shape (the "working record"):
 

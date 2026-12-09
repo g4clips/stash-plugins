@@ -1,7 +1,7 @@
 // StashWorkspace.js
 // One workspace for finding and applying scene metadata from many sources.
 // Sources are separate plugins found at runtime: any enabled plugin with a
-// "Workspace Sources" task (see wsource.py in Workspace - Data18 etc.).
+// "Workspace Sources" task (see wsource.py in StashWorkspace - Data18 etc.).
 //
 //   Hub        "Workspace" button on a scene page (this scene, or its group's
 //              virtual scenes when it is a group's original) and on the
@@ -29,6 +29,21 @@
   const SCENE_BTN_ID = "sw-scene-btn";
   const LIST_BTN_ID = "sw-list-btn";
   const VIRTUAL_URL = /\/scenes\/(\d+)\?t=(\d+)/;
+  const DEFAULT_TEMPLATE = "{group} - Scene {n}";
+
+  // Settings (also on Settings → Plugins → StashWorkspace).
+  async function readSettings() {
+    const d = await gql(`{ configuration { plugins } }`);
+    const c = (d.configuration.plugins || {})[PLUGIN_ID] || {};
+    return {
+      raw: c,
+      virtualTitleTemplate: (c.virtualTitleTemplate || "").trim() || DEFAULT_TEMPLATE,
+      keepVirtualTitles: !!c.keepVirtualTitles,
+      markOrganizedDefault: !!c.markOrganizedDefault,
+      addZzzUploadTagDefault: !!c.addZzzUploadTagDefault,
+    };
+  }
+  const virtualTitle = (tpl, group, n) => tpl.replaceAll("{group}", group).replaceAll("{n}", String(n));
 
   // ── Small helpers ──────────────────────────────────────────────────────────
 
@@ -293,7 +308,7 @@
     if (!url) return null;
     if (!refresh && movieCache[group.id]) return movieCache[group.id];
     const src = (await availableSources()).find(x => x.role === "group" && x.available);
-    if (!src) throw new Error("Install the \"Workspace - Data18\" plugin to read this movie's scenes.");
+    if (!src) throw new Error("Install the \"StashWorkspace - Data18\" plugin to read this movie's scenes.");
     const m = await runTask("Workspace Group Info", { source: src.id, query: { movie_url: url, group_id: group.id, refresh } }, src.plugin);
     movieCache[group.id] = m;
     return m;
@@ -345,7 +360,7 @@
 
     const vsRows = vs.map(v => `
       <div class="sw-vs-row ${isDone(v) ? "sw-vs-done" : ""}">
-        <span class="sw-vs-idx">${isDone(v) ? "✓" : "○"} Scene ${v.index}</span>
+        <span class="sw-vs-idx">${isDone(v) ? "✓" : "○"} <a href="/scenes/${v.id}" target="_blank" rel="noopener" title="Open this virtual scene in a new tab">Scene ${v.index} ↗</a></span>
         <span class="sw-vs-time">${fmt(v.start)} – ${v.end != null ? fmt(v.end) : fmt(fileDur)}</span>
         <span class="sw-vs-title" title="${esc(v.title)}">${esc(v.title)}</span>
         <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-seek" data-t="${v.start}" type="button">▶</button>
@@ -408,11 +423,11 @@
   }
 
   // Same records Marker Scenes' "Mark end of scene" makes.
-  async function createVirtual(original, group, index, start, tagId) {
+  async function createVirtual(original, group, index, start, tagId, tpl = DEFAULT_TEMPLATE) {
     await gql(`mutation($i: SceneMarkerCreateInput!) { sceneMarkerCreate(input: $i) { id } }`,
       { i: { scene_id: original.id, title: `Scene ${index}`, seconds: start, primary_tag_id: tagId } });
     const input = {
-      title: `${group.name} - Scene ${index}`,
+      title: virtualTitle(tpl, group.name, index),
       urls: [`${location.origin}/scenes/${original.id}?t=${start}`],
       organized: false,
       groups: [{ group_id: group.id, scene_index: index }],
@@ -438,8 +453,9 @@
     h.setError(""); setBusy(true); h.setStatus("Creating virtual scene…");
     try {
       const tagId = await virtualTagId();
-      if (!vs.length) await createVirtual(original, group, 1, 0, tagId);
-      await createVirtual(original, group, Math.max(vs.length, 1) + 1, t, tagId);
+      const tpl = (await readSettings()).virtualTitleTemplate;
+      if (!vs.length) await createVirtual(original, group, 1, 0, tagId, tpl);
+      await createVirtual(original, group, Math.max(vs.length, 1) + 1, t, tagId, tpl);
       setClosed(group.id, isLast);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
@@ -786,7 +802,12 @@
   }
 
   async function openApply(sceneId, record, saved) {
+    const scene = saved?.sceneId === sceneId ? saved.scene : await loadScene(sceneId);
+    const settings = await readSettings().catch(() => ({}));
     await SS().applyRecord(sceneId, record, {
+      // Virtual scenes keep their group-style title ("Heatwave #2 - Scene 1")
+      // when that setting is on; tick Title on the apply screen to override.
+      skipFields: settings.keepVirtualTitles && isVirtual(scene) ? ["title"] : [],
       // zzz-upload starts ticked when nothing came from stashdb.org (other
       // stash-boxes don't count), so the scene can be submitted there later.
       addZzzUploadTag: [...(record.stashIds || []), { endpoint: record.endpoint || "" }]
@@ -842,6 +863,58 @@
       h.setFooter(null);
     }
   }
+
+  // ── Settings tab ───────────────────────────────────────────────────────────
+
+  async function renderSettings(_sceneId, h) {
+    h.setError(""); h.setFooter(null);
+    h.content().innerHTML = `<p class="swp-hint">Loading settings…</p>`;
+    let st, srcs = [];
+    try { st = await readSettings(); srcs = await availableSources(); } catch (e) { h.setError(e.message); return; }
+    const plugins = [...new Set(srcs.map(x => x.plugin))];
+    h.content().innerHTML = `
+      <div class="sw-settings">
+        <div class="sw-sub">Virtual scenes</div>
+        <label class="sw-field">Title for new virtual scenes
+          <input class="sw-input" id="sw-set-tpl" value="${esc(st.virtualTitleTemplate)}" placeholder="${esc(DEFAULT_TEMPLATE)}" />
+          <span class="sw-muted">{group} = group name, {n} = scene number. Preview: <b id="sw-set-prev"></b></span>
+        </label>
+        <label class="swp-item-label"><input type="checkbox" id="sw-set-keep" ${st.keepVirtualTitles ? "checked" : ""} />
+          <span>Keep that title when applying metadata (Title starts unticked on the apply screen)</span></label>
+        <div class="sw-sub">Apply screen defaults</div>
+        <label class="swp-item-label"><input type="checkbox" id="sw-set-org" ${st.markOrganizedDefault ? "checked" : ""} /><span>Mark Organized</span></label>
+        <label class="swp-item-label"><input type="checkbox" id="sw-set-zzz" ${st.addZzzUploadTagDefault ? "checked" : ""} />
+          <span>Add zzz-upload even when the scene is on StashDB (it is always ticked when it isn't)</span></label>
+        <div class="sw-sub">Sources</div>
+        ${plugins.length ? plugins.map(p => `<div class="sw-src-plugin"><b>${esc(p)}</b>: ${srcs.filter(x => x.plugin === p).map(x => `${esc(x.label)} ${x.available ? "✓" : "✗"}`).join(", ")}</div>`).join("")
+          : `<p class="sw-note">No source plugins installed. Install StashWorkspace - Data18, - Stash-box or - Store Sites.</p>`}
+        <p class="sw-muted">Source settings (proxies) are under Settings → Plugins for each source plugin. Stash-boxes come from Settings → Metadata Providers.</p>
+      </div>`;
+    const tpl = document.getElementById("sw-set-tpl");
+    const prev = () => { document.getElementById("sw-set-prev").textContent = virtualTitle(tpl.value.trim() || DEFAULT_TEMPLATE, "Heatwave #2", 1); };
+    tpl.oninput = prev; prev();
+    h.setFooter(`<button id="sw-set-save" class="swp-btn swp-btn-primary">Save settings</button>`);
+    document.getElementById("sw-set-save").onclick = async () => {
+      try {
+        const cur = (await readSettings()).raw;
+        await gql(`mutation C($id: ID!, $input: Map!) { configurePlugin(plugin_id: $id, input: $input) }`, { id: PLUGIN_ID, input: {
+          ...cur,
+          virtualTitleTemplate: tpl.value.trim() || DEFAULT_TEMPLATE,
+          keepVirtualTitles: document.getElementById("sw-set-keep").checked,
+          markOrganizedDefault: document.getElementById("sw-set-org").checked,
+          addZzzUploadTagDefault: document.getElementById("sw-set-zzz").checked,
+        } });
+        sourcesList = null; // pick up newly installed source plugins too
+        h.setStatus("Saved."); setTimeout(() => h.setStatus(""), 1500);
+      } catch (e) { h.setError(e.message); }
+    };
+  }
+
+  const settingsTimer = setInterval(() => {
+    if (!SS()) return;
+    clearInterval(settingsTimer);
+    SS().addTab({ id: "settings", label: "Settings", render: renderSettings });
+  }, 300);
 
   // ── Buttons and page watching ──────────────────────────────────────────────
 

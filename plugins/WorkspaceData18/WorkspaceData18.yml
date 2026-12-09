@@ -1,7 +1,7 @@
 # requires: StashWorkspace
-name: Workspace - Data18
+name: StashWorkspace - Data18
 description: Data18 source for StashWorkspace -- movie scene lists with time ranges (for virtual scenes) and scene details.
-version: "0.1.0"
+version: "0.1.1"
 
 exec:
   - python

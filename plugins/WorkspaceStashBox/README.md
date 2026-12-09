@@ -1,4 +1,4 @@
-# Workspace - Stash-box
+# StashWorkspace - Stash-box
 
 Stash-box source for StashWorkspace -- StashDB, ThePornDB and every other stash-box set up in Stash (fingerprint first, then search).
 

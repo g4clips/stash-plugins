@@ -34,3 +34,8 @@
 .sw-note { font-size: .85rem; color: #f0c36d; margin: .2rem 0 .4rem; }
 .sw-badge { font-size: .7rem; font-weight: 600; background: rgba(117,214,143,.2); color: #75d68f; border-radius: 3px; padding: 0 .3rem; margin-left: .3rem; }
 .sw-dupes .sw-card { cursor: default; }
+.sw-vs-idx a { color: inherit; text-decoration: none; }
+.sw-vs-idx a:hover { text-decoration: underline; }
+.sw-settings .sw-field { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .5rem; }
+.sw-settings .swp-item-label { display: flex; gap: .4rem; margin: .25rem 0; }
+.sw-src-plugin { font-size: .85rem; margin: .15rem 0; }

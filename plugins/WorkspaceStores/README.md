@@ -1,4 +1,4 @@
-# Workspace - Store Sites
+# StashWorkspace - Store Sites
 
 Store source for StashWorkspace -- iWantClips, ManyVids, Clips4Sale and goddesssnow, with a Known Stores tab.
 

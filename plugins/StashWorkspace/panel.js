@@ -412,6 +412,11 @@
         const storeInfo = { site: record.source === "manual" ? "manual" : (record.remoteSiteId ? "stashdb" : (record.sourceLabel || record.source)) };
         renderApply(sceneId, current, null, null, storeInfo, null, null, record, record.contentUrl || "", record.thumbnail || "", opts);
         renderStepTracker();
+        // Fields to leave alone by default (e.g. a virtual scene's group-style title).
+        for (const f of extra.skipFields || []) {
+          const cb = document.querySelector(`.swp-field-chk[data-field="${f}"]`);
+          if (cb) cb.checked = false;
+        }
       } catch (e) {
         setStatus(""); setError(e.message);
       }
@@ -452,6 +457,7 @@
           </div>
           <button id="swp-dock-side" class="swp-btn swp-btn-secondary" type="button"></button>
           <button id="swp-dock" class="swp-btn swp-btn-secondary" type="button"></button>
+          <button id="swp-settings" class="swp-btn swp-btn-secondary" type="button" title="Workspace settings">⚙</button>
           <button id="swp-close">✕</button>
         </div>
         <div id="swp-tabs">
@@ -467,6 +473,7 @@
       <div id="swp-hover-preview"><img alt=""></div>`;
     document.body.appendChild(overlay);
     document.getElementById("swp-close").onclick = closeModal;
+    document.getElementById("swp-settings").onclick = () => document.querySelector('#swp-tabs .swp-tab-extra[data-tab="settings"]')?.click();
     document.getElementById("swp-dock").onclick = () => setDock(readDock() ? "" : "right");
     document.getElementById("swp-dock-side").onclick = () => setDock(readDock() === "left" ? "right" : "left");
     applyDock(readDock());

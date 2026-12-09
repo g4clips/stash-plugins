@@ -1,6 +1,6 @@
 name: StashWorkspace
-description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (Workspace - Data18, Stash-box, Store Sites).
-version: "0.3.4"
+description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (StashWorkspace - Data18, - Stash-box, - Store Sites).
+version: "0.4.0"
 
 exec:
   - python
@@ -18,6 +18,14 @@ ui:
     - StashWorkspace.css
 
 settings:
+  virtualTitleTemplate:
+    displayName: Virtual scene title
+    description: 'Title for new virtual scenes. {group} = group name, {n} = scene number. Default: {group} - Scene {n}'
+    type: STRING
+  keepVirtualTitles:
+    displayName: Keep virtual scene titles
+    description: When applying metadata to a virtual scene, leave its title alone (Title starts unticked on the apply screen).
+    type: BOOLEAN
   markOrganizedDefault:
     displayName: Mark Organized by default
     description: Starts the apply screen's "Mark Organized" box ticked.

@@ -1,4 +1,4 @@
-# Workspace - Data18
+# StashWorkspace - Data18
 
 Data18 source for StashWorkspace -- movie scene lists with time ranges (for virtual scenes) and scene details.
 

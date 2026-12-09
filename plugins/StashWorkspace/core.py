@@ -1,5 +1,6 @@
-"""Shared helpers for StashWorkspace sources: local Stash access, settings,
-HTTP sessions, and resolving scraped names against local Stash.
+"""StashWorkspace core helpers: local Stash access, resolving scraped names
+against local Stash, and the likely-duplicate check. Sources live in their
+own plugins (Workspace - Data18 / Stash-box / Store Sites); see their wsource.py.
 
 Every source returns records in one shape (the "working record"):
 
@@ -160,6 +161,66 @@ def resolve_record(ctx, record):
     record["resolvedStudio"] = resolve_studio(record.get("studioName") or "", ctx.stash_url, ctx.api_key)
     record["resolvedTags"] = resolve_tags(sc.get("keywords") or [], ctx.stash_url, ctx.api_key)
     return record
+
+
+# ── Likely duplicates (copied from SuperScrape.py): stash_id match, then
+# performers + fuzzy title, then identical phash. ─────────────────────────
+
+def find_duplicate_scenes(scraped_title, performer_ids, current_scene_id, current_phashes, stash_url, api_key,
+                           remote_site_id=None, endpoint=None):
+    dupes = {}
+
+    if remote_site_id and endpoint:
+        data0 = local_gql(stash_url, api_key, """
+            query DupesByStashId($stash_id: String!, $endpoint: String!) {
+                findScenes(
+                    scene_filter: { stash_id_endpoint: { stash_id: $stash_id, endpoint: $endpoint, modifier: EQUALS } }
+                    filter: { per_page: 5 }
+                ) {
+                    scenes { id title date paths { screenshot } files { size } performers { name } groups { group { id name } scene_index } }
+                }
+            }
+        """, {"stash_id": remote_site_id, "endpoint": endpoint})
+        for s in data0["findScenes"]["scenes"]:
+            if s["id"] == current_scene_id:
+                continue
+            dupes[s["id"]] = {**s, "matchReason": "StashDB stash_id match"}
+        if dupes:
+            return list(dupes.values())
+
+    if performer_ids and scraped_title:
+        data = local_gql(stash_url, api_key, """
+            query DupesByPerformer($ids: [ID!]) {
+                findScenes(scene_filter: { performers: { value: $ids, modifier: INCLUDES } }, filter: { per_page: 50 }) {
+                    scenes { id title date paths { screenshot } files { size } performers { name } groups { group { id name } scene_index } }
+                }
+            }
+        """, {"ids": performer_ids})
+        norm_title = normalize(scraped_title)
+        for s in data["findScenes"]["scenes"]:
+            if s["id"] == current_scene_id:
+                continue
+            score = SequenceMatcher(None, norm_title, normalize(s.get("title") or "")).ratio()
+            if score >= FUZZY_MATCH_THRESHOLD:
+                dupes[s["id"]] = {**s, "matchReason": f"title match ({round(score, 2)})"}
+
+    for ph in (current_phashes or []):
+        if not ph:
+            continue
+        data = local_gql(stash_url, api_key, """
+            query DupesByPhash($value: String!) {
+                findScenes(scene_filter: { phash: { value: $value, modifier: EQUALS } }, filter: { per_page: 10 }) {
+                    scenes { id title date paths { screenshot } files { size } performers { name } groups { group { id name } scene_index } }
+                }
+            }
+        """, {"value": ph})
+        for s in data["findScenes"]["scenes"]:
+            if s["id"] == current_scene_id:
+                continue
+            dupes.setdefault(s["id"], {**s, "matchReason": "identical file (phash)"})
+
+    return list(dupes.values())
+
 
 
 def _query_token(name):

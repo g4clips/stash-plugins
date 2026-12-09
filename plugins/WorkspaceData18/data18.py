@@ -8,11 +8,11 @@ from datetime import datetime
 
 from bs4 import BeautifulSoup
 
-from core import hms_to_seconds, http_session, log
+from wsource import hms_to_seconds, http_session
 
 ID = "data18"
 LABEL = "Data18"
-KIND = "group"
+ROLE = "group"
 CACHE_KEY = "data18MovieCache"
 CACHE_MAX_AGE = 14 * 24 * 3600
 CACHE_VERSION = 2  # bump when the cached movie shape changes
@@ -23,7 +23,7 @@ def available(ctx):
 
 
 def _session(ctx):
-    s = http_session(ctx.proxy_url())
+    s = http_session(ctx.proxy_url("StashWorkspace", "Data18StashDB"))
     s.headers["Referer"] = "https://www.google.com/"
     s.cookies.set("data_user_captcha", "1", domain=".data18.com", path="/")
     s.verify = False
@@ -31,7 +31,7 @@ def _session(ctx):
 
 
 def _get(ctx, url):
-    log(f"Data18 fetch: {url}")
+    ctx.log(f"Data18 fetch: {url}")
     resp = _session(ctx).get(url, timeout=20)
     resp.raise_for_status()
     return BeautifulSoup(resp.text, "html.parser")
@@ -219,7 +219,7 @@ def to_record(scene):
 # ── Cache: one movie + its scenes per group, in this plugin's config ─────────
 
 def _cache(ctx):
-    return dict(ctx.plugin_config().get(CACHE_KEY) or {})
+    return dict(ctx.plugin_config().get(CACHE_KEY) or ctx.plugin_config("StashWorkspace").get(CACHE_KEY) or {})
 
 
 def _cached_movie(ctx, group_id, url):
@@ -260,11 +260,11 @@ def search(ctx, query):
         movie_url = query.get("movie_url") or movie_url_from(query.get("group_urls"))
         idx = query.get("scene_index")
         if not (movie_url and idx):
-            return []
+            return {"records": [], "notes": []}
         movie = group_info(ctx, {"movie_url": movie_url, "group_id": group_id})
         hit = next((s for s in movie["scenes"] if s["sceneIndex"] == int(idx)), None)
         if not hit or not hit.get("sceneUrl"):
-            return []
+            return {"records": [], "notes": [f"Data18 lists no scene {idx} for this movie."]}
         url = hit["sceneUrl"]
 
     # Scene pages are cached alongside the movie so revisiting is instant.
@@ -276,4 +276,4 @@ def search(ctx, query):
         if entry is not None:
             entry.setdefault("sceneData", {})[url] = scene
             ctx.write_plugin_config({CACHE_KEY: cache})
-    return [to_record(scene)]
+    return {"records": [to_record(scene)], "notes": []}

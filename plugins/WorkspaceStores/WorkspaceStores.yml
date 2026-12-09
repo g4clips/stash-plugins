@@ -1,0 +1,40 @@
+# requires: StashWorkspace
+name: Workspace - Store Sites
+description: Store source for StashWorkspace -- iWantClips, ManyVids, Clips4Sale and goddesssnow, with a Known Stores tab.
+version: "0.1.0"
+
+exec:
+  - python
+  - "{pluginDir}/WorkspaceStores.py"
+
+interface: raw
+
+ui:
+  requires:
+    - StashWorkspace
+  javascript:
+    - WorkspaceStores.js
+
+settings:
+  proxyUrl:
+    displayName: Outbound Proxy URL (optional)
+    description: HTTP/HTTPS proxy for the store sites. Leave blank for no proxy.
+    type: STRING
+
+tasks:
+  - name: Workspace Sources
+    description: Lists the sources this plugin adds to StashWorkspace.
+    defaultArgs:
+      mode: sources
+  - name: Workspace Search
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: search
+  - name: Workspace Scrape
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: scrape
+  - name: Workspace Group Info
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: group_info

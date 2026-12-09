@@ -1,0 +1,28 @@
+# requires: StashWorkspace
+name: Workspace - Stash-box
+description: Stash-box source for StashWorkspace -- StashDB, ThePornDB and every other stash-box set up in Stash (fingerprint first, then search).
+version: "0.1.0"
+
+exec:
+  - python
+  - "{pluginDir}/WorkspaceStashBox.py"
+
+interface: raw
+
+tasks:
+  - name: Workspace Sources
+    description: Lists the sources this plugin adds to StashWorkspace.
+    defaultArgs:
+      mode: sources
+  - name: Workspace Search
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: search
+  - name: Workspace Scrape
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: scrape
+  - name: Workspace Group Info
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: group_info

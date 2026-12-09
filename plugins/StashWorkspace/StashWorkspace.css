@@ -1,4 +1,4 @@
-/* StashWorkspace: draws inside SuperScrape's panel (ss-* classes come from there). */
+/* StashWorkspace: draws inside SuperScrape's panel (swp-* classes come from there). */
 .sw-muted { opacity: .65; font-size: .85rem; }
 .sw-ok { color: #75d68f; font-size: .85rem; margin-left: .4rem; }
 .sw-todo { color: #f0c36d; font-size: .85rem; }
@@ -24,7 +24,7 @@
 .sw-card:hover { background: rgba(255,255,255,.05); }
 .sw-card-picked { border-color: #4c9be8; background: rgba(76,155,232,.12); }
 .sw-card-thumb { width: 120px; height: 68px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
-.sw-card .ss-thumb-wrap { flex-shrink: 0; }
+.sw-card .swp-thumb-wrap { flex-shrink: 0; }
 .sw-card-info { flex: 1; min-width: 0; }
 .sw-card-title { font-weight: 600; }
 .sw-card-sub { font-size: .8rem; opacity: .8; }

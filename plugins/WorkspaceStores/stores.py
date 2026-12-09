@@ -17,11 +17,10 @@ scrape() fetches the full clip once one is picked.
 import re
 
 import storekit as sk
-from core import log
 
 ID = "stores"
 LABEL = "Store sites"
-KIND = "scene"
+ROLE = "store"
 
 SITE_LABELS = {"iwantclips": "iWantClips", "manyvids": "ManyVids",
                "clips4sale": "Clips4Sale", "goddesssnow": "Goddess Snow"}
@@ -37,7 +36,7 @@ def _config(ctx):
 
 
 def _proxy(ctx, cfg):
-    return (cfg.get("proxyUrl") or "").strip() or ctx.proxy_url()
+    return (cfg.get("proxyUrl") or "").strip() or ctx.proxy_url("StashWorkspace")
 
 
 def _known_store_for_url(cfg, site, url):
@@ -140,7 +139,7 @@ def _candidates(ctx, query):
                 names.append(parsed["performerCandidate"])
             title = parsed.get("titleCandidate") or title
         except Exception as e:
-            log(f"filename parse failed: {e}")
+            ctx.log(f"filename parse failed: {e}")
     names += [p for p in (query.get("performers") or []) if p not in names]
     return names, title
 
@@ -211,7 +210,7 @@ def scrape(ctx, record):
         try:
             remember_store(ctx, name, record.get("store"))
         except Exception as e:
-            log(f"could not remember store for {name}: {e}")
+            ctx.log(f"could not remember store for {name}: {e}")
     return full
 
 

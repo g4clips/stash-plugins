@@ -1,0 +1,34 @@
+# requires: StashWorkspace
+name: Workspace - Data18
+description: Data18 source for StashWorkspace -- movie scene lists with time ranges (for virtual scenes) and scene details.
+version: "0.1.0"
+
+exec:
+  - python
+  - "{pluginDir}/WorkspaceData18.py"
+
+interface: raw
+
+settings:
+  proxyUrl:
+    displayName: Outbound Proxy URL (optional)
+    description: HTTP/HTTPS proxy for data18.com. Leave blank to use StashWorkspace's or Data18StashDB's proxy if set.
+    type: STRING
+
+tasks:
+  - name: Workspace Sources
+    description: Lists the sources this plugin adds to StashWorkspace.
+    defaultArgs:
+      mode: sources
+  - name: Workspace Search
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: search
+  - name: Workspace Scrape
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: scrape
+  - name: Workspace Group Info
+    description: Used by StashWorkspace.
+    defaultArgs:
+      mode: group_info

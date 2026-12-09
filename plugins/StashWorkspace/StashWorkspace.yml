@@ -1,7 +1,6 @@
-# requires: SuperScrape
 name: StashWorkspace
-description: One workspace for finding and applying scene metadata from many sources (Data18, StashDB, ThePornDB, iWantClips, ManyVids, Clips4Sale, goddesssnow), for single scenes, a page of scenes, or a group's virtual scenes.
-version: "0.2.1"
+description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (Workspace - Data18, Stash-box, Store Sites).
+version: "0.3.0"
 
 exec:
   - python
@@ -10,43 +9,34 @@ exec:
 interface: raw
 
 ui:
-  requires:
-    - SuperScrape
   javascript:
+    - panel.js
+    - virtual.js
     - StashWorkspace.js
   css:
+    - panel.css
     - StashWorkspace.css
 
 settings:
+  markOrganizedDefault:
+    displayName: Mark Organized by default
+    description: Starts the apply screen's "Mark Organized" box ticked.
+    type: BOOLEAN
+  addZzzUploadTagDefault:
+    displayName: Add zzz-upload by default
+    description: Starts "Add zzz-upload tag" ticked even when the scene came from StashDB (it is always ticked when nothing came from a stash-box).
+    type: BOOLEAN
   proxyUrl:
     displayName: Outbound Proxy URL (optional)
-    description: >
-      HTTP/HTTPS proxy for scraping sites such as data18.com. Leave blank to
-      use Data18StashDB's proxy setting if it has one, otherwise no proxy.
+    description: Shared fallback proxy for source plugins that have none of their own.
     type: STRING
 
 tasks:
-  - name: Sources
-    description: Lists the metadata sources and whether each is set up.
-    defaultArgs:
-      mode: sources
-  - name: Group Info
-    description: Movie data for a group (scene count and lengths) from a group source such as Data18.
-    defaultArgs:
-      mode: group_info
-  - name: Search
-    description: Searches one source for a scene. Pass 'source' and 'query' (JSON).
-    defaultArgs:
-      mode: search
-  - name: Scrape
-    description: Full details for a picked search result (store sites). Pass 'source' and 'record' (JSON).
-    defaultArgs:
-      mode: scrape
-  - name: Duplicates
-    description: Likely duplicate local scenes for a record (stash_id, performers + title, phash).
-    defaultArgs:
-      mode: duplicates
   - name: Resolve
     description: Matches a record's performers, studio and tags against local Stash. Pass 'record' (JSON).
     defaultArgs:
       mode: resolve
+  - name: Duplicates
+    description: Likely duplicate local scenes for a record (stash_id, performers + title, phash).
+    defaultArgs:
+      mode: duplicates

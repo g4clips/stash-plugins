@@ -1,8 +1,7 @@
 # storekit.py -- the store-site adapters (iWantClips, ManyVids, Clips4Sale,
-# goddesssnow), copied unchanged from SuperScrape.py 0.26.1 so StashWorkspace
-# can use them as a source (sources/stores.py). Known stores and catalog
-# caches stay in SuperScrape's plugin settings, shared by both plugins.
-# SuperScrape's copy goes away when SuperScrape is retired (phase 5).
+# goddesssnow), moved from SuperScrape.py 0.26.2 (superseded by StashWorkspace).
+# Known stores and catalog caches live in this plugin's settings
+# (WorkspaceStores); read_config falls back to SuperScrape's old settings.
 
 """
 SuperScrape.py — Plugin backend.
@@ -94,10 +93,13 @@ from difflib import SequenceMatcher
 from urllib.parse import urlparse, quote
 
 import requests
+import urllib3
 from bs4 import BeautifulSoup
 
-PLUGIN_ID = "SuperScrape"
-RESULT_TAG = "__superscrape_result__"
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+PLUGIN_ID = "WorkspaceStores"
+RESULT_TAG = "__superscrape_result__"  # unused here; results go through wsource
 
 FUZZY_MATCH_THRESHOLD = 0.90  # performer/studio/duplicate-title matching (same value both source plugins used)
 TITLE_MATCH_THRESHOLD = 0.50  # manyvids catalog fuzzy search -- see module docstring in the manyvids section
@@ -166,7 +168,11 @@ def local_gql(url, api_key, query, variables=None):
 
 def read_config(stash_url, api_key):
     data = local_gql(stash_url, api_key, "{ configuration { plugins } }")
-    cfg = (data["configuration"]["plugins"] or {}).get(PLUGIN_ID, {})
+    plugins = data["configuration"]["plugins"] or {}
+    cfg = plugins.get(PLUGIN_ID) or {}
+    if not cfg.get("performerStoreMap"):
+        # Not migrated yet: carry SuperScrape's known stores, caches and proxy over.
+        cfg = {**(plugins.get("SuperScrape") or {}), **cfg}
     return {
         "performerStoreMap": cfg.get("performerStoreMap") or {},
         "storeCatalogCache": cfg.get("storeCatalogCache") or {},

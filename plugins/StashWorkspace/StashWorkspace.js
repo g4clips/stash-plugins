@@ -1,12 +1,14 @@
 // StashWorkspace.js
 // One workspace for finding and applying scene metadata from many sources.
+// Sources are separate plugins found at runtime: any enabled plugin with a
+// "Workspace Sources" task (see wsource.py in Workspace - Data18 etc.).
 //
 //   Hub        "Workspace" button on a scene page (this scene, or its group's
 //              virtual scenes when it is a group's original) and on the
 //              Scenes page (every scene on the page, one after another).
 //   Sources    Python-side modules (sources/*.py) that each return records
 //              in one shape; the panel gathers them into one record per scene.
-//   Apply      SuperScrape's Compare & Apply screen (TagChips, tag groups,
+//   Apply      panel.js's Compare & Apply screen (TagChips, tag groups,
 //              studio/performer pickers, Mark Organized, zzz-upload).
 //   Complete   "Complete Scene" marks a scene done (custom field
 //              workspace_complete) and moves to the next one.
@@ -31,8 +33,8 @@
   // ── Small helpers ──────────────────────────────────────────────────────────
 
   const sceneIdOf = path => path.match(/^\/scenes\/(\d+)/)?.[1] || null;
-  const SS = () => window.SuperScrape;
-  const H = () => window.SuperScrape.host;
+  const SS = () => window.StashWorkspacePanel;
+  const H = () => window.StashWorkspacePanel.host;
   const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   function fmt(sec) {
@@ -61,20 +63,21 @@
 
   // Tasks run one at a time (they share one result tag).
   let taskChain = Promise.resolve();
-  function runTask(taskName, args) {
-    const next = taskChain.then(() => runTaskNow(taskName, args));
+  function runTask(taskName, args, pluginId = PLUGIN_ID) {
+    const next = taskChain.then(() => runTaskNow(taskName, args, pluginId));
     taskChain = next.catch(() => {});
     return next;
   }
 
-  async function runTaskNow(taskName, args) {
+  async function runTaskNow(taskName, args, pluginId) {
+    const resultTag = pluginId === PLUGIN_ID ? RESULT_TAG : `__wsrc_${pluginId}__`;
     setBusy(true);
     try {
       const argsArray = Object.entries(args).map(([key, value]) => ({
         key, value: { str: typeof value === "string" ? value : JSON.stringify(value) },
       }));
       const start = await gql(`mutation R($name: String!, $args: [PluginArgInput!]) {
-        runPluginTask(plugin_id: "${PLUGIN_ID}", task_name: $name, args: $args) }`, { name: taskName, args: argsArray });
+        runPluginTask(plugin_id: "${pluginId}", task_name: $name, args: $args) }`, { name: taskName, args: argsArray });
       const jobId = start.runPluginTask;
       for (let i = 0; i < 120; i++) {
         await new Promise(r => setTimeout(r, 700));
@@ -83,8 +86,8 @@
         if (!job || job.status === "FINISHED") break;
         if (job.status === "FAILED") throw new Error(job.description || `${taskName} failed`);
       }
-      const td = await gql(`{ findTags(filter: { q: ${JSON.stringify(RESULT_TAG)}, per_page: 1 }) { tags { id name description } } }`);
-      const tag = (td.findTags.tags || []).find(t => t.name === RESULT_TAG);
+      const td = await gql(`{ findTags(filter: { q: ${JSON.stringify(resultTag)}, per_page: 5 }) { tags { id name description } } }`);
+      const tag = (td.findTags.tags || []).find(t => t.name === resultTag);
       if (!tag?.description) throw new Error(`${taskName} returned nothing. Check Settings → Logs.`);
       gql(`mutation D($id: ID!) { tagDestroy(input: { id: $id }) }`, { id: tag.id }).catch(() => {});
       const result = JSON.parse(tag.description);
@@ -148,7 +151,7 @@
     const add = (label, onClick, opts = {}) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `ss-btn ${opts.primary ? "ss-btn-primary" : "ss-btn-secondary"}`;
+      b.className = `swp-btn ${opts.primary ? "swp-btn-primary" : "swp-btn-secondary"}`;
       b.textContent = label;
       if (opts.id) b.id = opts.id;
       b.onclick = onClick;
@@ -158,7 +161,7 @@
       return b;
     };
     const pos = document.createElement("div");
-    pos.className = "ss-ws-pos sw-pos";
+    pos.className = "swp-ws-pos sw-pos";
     bar.appendChild(pos);
 
     if (s?.mode === "group") {
@@ -178,7 +181,7 @@
       add("Delete & Next", () => SS().confirmDelete(targetId));
     }
     if (targetId !== s?.originalId) {
-      add("Tag manually", () => SS().manual(targetId));
+      add("Tag manually", () => manualTag(targetId));
       add("Complete Scene", () => completeScene(targetId), { primary: true, id: "sw-complete" });
     }
     add("Exit", exitWorkspace);
@@ -252,7 +255,7 @@
 
   function finishQueue() {
     const q = readSession();
-    H().content().innerHTML = `<div class="ss-success">✓ That was the last scene on this page.</div>`;
+    H().content().innerHTML = `<div class="swp-success">✓ That was the last scene on this page.</div>`;
     setTimeout(() => { clearSession(); location.assign(q?.back || "/scenes"); }, 1500);
   }
 
@@ -289,7 +292,9 @@
     const url = movieUrlOf(group);
     if (!url) return null;
     if (!refresh && movieCache[group.id]) return movieCache[group.id];
-    const m = await runTask("Group Info", { source: "data18", query: { movie_url: url, group_id: group.id, refresh } });
+    const src = (await availableSources()).find(x => x.role === "group" && x.available);
+    if (!src) throw new Error("Install the \"Workspace - Data18\" plugin to read this movie's scenes.");
+    const m = await runTask("Workspace Group Info", { source: src.id, query: { movie_url: url, group_id: group.id, refresh } }, src.plugin);
     movieCache[group.id] = m;
     return m;
   }
@@ -343,8 +348,8 @@
         <span class="sw-vs-idx">${isDone(v) ? "✓" : "○"} Scene ${v.index}</span>
         <span class="sw-vs-time">${fmt(v.start)} – ${v.end != null ? fmt(v.end) : fmt(fileDur)}</span>
         <span class="sw-vs-title" title="${esc(v.title)}">${esc(v.title)}</span>
-        <button class="ss-btn ss-btn-secondary ss-btn-xs sw-vs-seek" data-t="${v.start}" type="button">▶</button>
-        <button class="ss-btn ${isDone(v) ? "ss-btn-secondary" : "ss-btn-primary"} ss-btn-xs sw-vs-go" data-id="${v.id}" type="button">${isDone(v) ? "Review" : "Process"}</button>
+        <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-seek" data-t="${v.start}" type="button">▶</button>
+        <button class="swp-btn ${isDone(v) ? "swp-btn-secondary" : "swp-btn-primary"} swp-btn-xs sw-vs-go" data-id="${v.id}" type="button">${isDone(v) ? "Review" : "Process"}</button>
       </div>`).join("");
 
     const allDone = vs.length && done === vs.length && (finished || !d18.length);
@@ -354,26 +359,26 @@
         ${movie ? `
           <div class="sw-d18">
             <div class="sw-d18-sum"><b>Data18:</b> ${d18.length} scenes · ${fmt(movie.totalSeconds)} total
-              ${movie.fromCache ? `<button class="ss-btn ss-btn-secondary ss-btn-xs" id="sw-d18-refresh" type="button">Refresh</button>` : ""}
+              ${movie.fromCache ? `<button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-d18-refresh" type="button">Refresh</button>` : ""}
               <a href="${esc(movie.movieUrl)}" target="_blank" rel="noopener">open ↗</a></div>
             <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
           </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
 
-        ${allDone ? `<div class="ss-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
+        ${allDone ? `<div class="swp-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
 
         ${!finished ? `
         <div class="sw-create">
           <div class="sw-sub">Create virtual scenes${d18.length ? ` (${vs.length} of ${d18.length} created)` : ""}</div>
-          <p class="ss-hint">Scrub to where scene ${openIdx} ends and scene ${openIdx + 1} starts, then mark it.${d18.length ? ` The last scene runs to the end of the file, so ${d18.length} scenes need ${d18.length - 1} marks.` : ""} Player: <b id="sw-now">${fmt(playerTime())}</b></p>
+          <p class="swp-hint">Scrub to where scene ${openIdx} ends and scene ${openIdx + 1} starts, then mark it.${d18.length ? ` The last scene runs to the end of the file, so ${d18.length} scenes need ${d18.length - 1} marks.` : ""} Player: <b id="sw-now">${fmt(playerTime())}</b></p>
           <div class="sw-create-btns">
-            ${expectedEnd != null ? `<button class="ss-btn ss-btn-secondary" id="sw-jump" type="button" title="Where Data18 says scene ${openIdx + 1} starts">Jump to Data18's boundary (${fmt(expectedEnd)})</button>` : ""}
-            <button class="ss-btn ss-btn-primary" id="sw-mark" type="button">Mark end of scene ${openIdx}</button>
-            <button class="ss-btn ss-btn-secondary" id="sw-last" type="button">🏁 This is the last scene</button>
+            ${expectedEnd != null ? `<button class="swp-btn swp-btn-secondary" id="sw-jump" type="button" title="Where Data18 says scene ${openIdx + 1} starts">Jump to Data18's boundary (${fmt(expectedEnd)})</button>` : ""}
+            <button class="swp-btn swp-btn-primary" id="sw-mark" type="button">Mark end of scene ${openIdx}</button>
+            <button class="swp-btn swp-btn-secondary" id="sw-last" type="button">🏁 This is the last scene</button>
           </div>
         </div>` : ""}
 
         <div class="sw-sub">Virtual scenes · ${done} of ${vs.length} complete
-          ${vs.length ? `<button class="ss-btn ss-btn-secondary ss-btn-xs" id="sw-undo" type="button" title="Deletes the newest virtual scene and its marker">Undo last</button>` : ""}</div>
+          ${vs.length ? `<button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-undo" type="button" title="Deletes the newest virtual scene and its marker">Undo last</button>` : ""}</div>
         <div class="sw-vs">${vsRows || `<p class="sw-muted">None yet.</p>`}</div>
       </div>`;
 
@@ -468,10 +473,24 @@
   }
 
   let sourcesList = null;
+  // Every enabled plugin with a "Workspace Sources" task adds its sources.
   async function availableSources() {
-    if (!sourcesList) sourcesList = await runTask("Sources", {});
+    if (sourcesList) return sourcesList;
+    const d = await gql(`{ plugins { id enabled tasks { name } } }`);
+    const plugins = d.plugins.filter(p => p.enabled && (p.tasks || []).some(t => t.name === "Workspace Sources"));
+    const order = { group: 0, box: 1, store: 2 };
+    const list = [];
+    for (const p of plugins) {
+      try {
+        const srcs = await runTask("Workspace Sources", {}, p.id);
+        srcs.forEach(x => list.push({ ...x, plugin: p.id }));
+      } catch (e) { console.warn(`[StashWorkspace] ${p.id}: ${e.message}`); }
+    }
+    sourcesList = list.sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9));
     return sourcesList;
   }
+  const srcInfo = id => work?.srcs.find(s => s.id === id);
+  const roleOf = id => srcInfo(id)?.role;
 
   // What we know about the scene, for the sources to search with.
   function baseQuery(scene) {
@@ -503,31 +522,38 @@
       work = { sceneId, scene, query: baseQuery(scene), srcs, results: {}, picked: {}, errors: {}, notes: {} };
       h.setStatus("");
       drawSources();
-      // Data18 first (it knows the performers), then StashDB with them.
-      if (work.query.scene_index || (work.query.urls || []).some(u => u.includes("data18.com/scenes/"))) {
-        await searchSource("data18");
+      // Group sources first (Data18 knows the performers), then stores (known
+      // stores only; their Search button also checks the store directories),
+      // then stash-boxes with what those found.
+      const auto = work.srcs.filter(x => x.available && x.auto !== false);
+      for (const x of auto.filter(x => x.role === "group")) {
+        if (work.query.scene_index || (work.query.urls || []).some(u => u.includes("data18.com/scenes/"))) await searchSource(x.id);
       }
-      // Store sites only when the filename or a performer has a known store;
-      // their Search button also checks the store directories.
-      if (srcOk("stores") && (work.query.filename || work.query.performers.length)) await searchSource("stores", { auto: true });
-      if (srcOk("stashdb")) await searchSource("stashdb");
+      for (const x of auto.filter(x => x.role === "store")) {
+        if (work.query.filename || work.query.performers.length) await searchSource(x.id, { auto: true });
+      }
+      for (const x of auto.filter(x => x.role === "box")) await searchSource(x.id);
     } catch (e) { h.setStatus(""); h.setError(e.message); }
   }
 
-  const srcOk = id => work?.srcs.some(s => s.id === id && s.available);
+  const autoBoxes = () => work.srcs.filter(x => x.available && x.auto !== false && x.role === "box");
 
-  // The pick the other sources should search with: Data18, else a store clip.
-  const reference = () => work.picked.data18 || work.picked.stores || null;
+  // The pick the other sources should search with: a group source (Data18),
+  // else a store clip.
+  const reference = () => {
+    const picks = Object.entries(work.picked).filter(([, r]) => r);
+    return (picks.find(([id]) => roleOf(id) === "group") || picks.find(([id]) => roleOf(id) === "store") || [])[1] || null;
+  };
 
   function queryFor(sourceId, extra = {}) {
     const q = { ...work.query, ...extra };
     const ref = reference();
-    if (ref && sourceId !== ref.source && sourceId !== "data18" && sourceId !== "stores") {
+    if (ref && roleOf(sourceId) === "box") {
       q.studio = ref.studioName || q.studio;
       if (ref.scraped.performers?.length) q.performers = ref.scraped.performers;
       q.title = ref.scraped.title || q.title;
       // Store studios are performer names, so search performer + title instead.
-      if (ref.source === "stores" && !q.term) q.term = [ref.scraped.performers?.[0] || ref.studioName, ref.scraped.title].filter(Boolean).join(" ");
+      if (roleOf(ref.source) === "store" && !q.term) q.term = [ref.scraped.performers?.[0] || ref.studioName, ref.scraped.title].filter(Boolean).join(" ");
     }
     if (extra.term || extra.remote_id) delete q.phash; // you searched for something specific
     return q;
@@ -541,7 +567,7 @@
     mine.results[sourceId] = "loading";
     drawSources();
     try {
-      const out = await runTask("Search", { source: sourceId, query: queryFor(sourceId, extra) });
+      const out = await runTask("Workspace Search", { source: sourceId, query: queryFor(sourceId, extra) }, srcInfo(sourceId).plugin);
       if (work !== mine) return;
       mine.results[sourceId] = out.records;
       mine.notes[sourceId] = out.notes || [];
@@ -566,11 +592,12 @@
   // Preselect only what is clearly this scene; otherwise you choose.
   function autoPick(sourceId, records) {
     if (!records.length) return null;
-    if (sourceId === "data18") return records[0];
+    const role = roleOf(sourceId);
+    if (role === "group") return records[0];
     if (records[0].matchType === "fingerprint" && records.length === 1) return records[0];
     const ref = reference();
     const fileTitle = (work.query.filename || "").replace(/\.[^.]+$/, "").split(" - ").slice(1).join(" - ") || work.query.title;
-    if (sourceId === "stores") {
+    if (role === "store") {
       const best = records.map(r => ({ r, s: similar(r.scraped.title, fileTitle) })).sort((a, b) => b.s - a.s)[0];
       return best && best.s >= 0.8 ? best.r : null;
     }
@@ -617,17 +644,17 @@
       else body = res.map((r, i) => recordCard(src.id, r, i)).join("");
       if (res !== "loading") body = (work.notes[src.id] || []).map(n => `<p class="sw-note">${esc(n)}</p>`).join("") + body;
       const term = res && res !== "loading" && res[0]?.searchTerm;
-      const searchRow = src.id === "data18"
+      const searchRow = src.role === "group"
         ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="data18.com/scenes/… URL" />`
-        : src.id === "stores"
+        : src.role === "store"
         ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="Store or clip URL, or title words" value="${esc(term || "")}" />`
         : `<input class="sw-input" id="sw-q-${src.id}" placeholder="Search terms or ${esc(src.label)} scene URL" value="${esc(term || "")}" />`;
       return `
         <div class="sw-src">
           <div class="sw-src-h">${esc(src.label)}
-            ${work.picked[src.id] ? `<button class="ss-btn ss-btn-secondary ss-btn-xs sw-unpick" data-src="${src.id}" type="button">Use none</button>` : ""}
+            ${work.picked[src.id] ? `<button class="swp-btn swp-btn-secondary swp-btn-xs sw-unpick" data-src="${src.id}" type="button">Use none</button>` : ""}
           </div>
-          <div class="sw-src-search">${searchRow}<button class="ss-btn ss-btn-secondary ss-btn-xs sw-go" data-src="${src.id}" type="button">Search</button></div>
+          <div class="sw-src-search">${searchRow}<button class="swp-btn swp-btn-secondary swp-btn-xs sw-go" data-src="${src.id}" type="button">Search</button></div>
           ${body}
         </div>`;
     }).join("");
@@ -636,9 +663,9 @@
     h.content().innerHTML = `
       <div class="sw-scene-h">${esc(v.title || `Scene ${v.id}`)}${gi ? ` <span class="sw-muted">· scene ${gi} of its group</span>` : ""}
         ${isDone(v) ? `<span class="sw-ok">✓ complete</span>` : ""}</div>
-      <p class="ss-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
+      <p class="swp-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
       ${blocks}`;
-    h.setFooter(`<button id="sw-continue" class="ss-btn ss-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
+    h.setFooter(`<button id="sw-continue" class="swp-btn swp-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
     h.bindThumbs();
 
     h.content().querySelectorAll(".sw-card").forEach(c => c.onclick = e => {
@@ -647,15 +674,15 @@
       const r = work.results[src][+c.dataset.i];
       work.picked[src] = work.picked[src] === r ? null : r;
       drawSources();
-      // A new Data18 or store pick changes what StashDB should look for.
-      if ((src === "data18" || src === "stores") && work.picked[src] && srcOk("stashdb") && !work.picked.stashdb) searchSource("stashdb");
+      // A new Data18 or store pick changes what the stash-boxes should look for.
+      if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id));
     });
     h.content().querySelectorAll(".sw-unpick").forEach(b => b.onclick = () => { work.picked[b.dataset.src] = null; drawSources(); });
     h.content().querySelectorAll(".sw-go").forEach(b => b.onclick = () => {
       const val = document.getElementById(`sw-q-${b.dataset.src}`).value.trim();
       const src = b.dataset.src;
-      if (src === "data18") searchSource(src, val ? { data18_scene_url: val } : {});
-      else if (src === "stores") searchSource(src, /^https?:/i.test(val) ? { store_url: val } : (val ? { term: val } : {}));
+      if (roleOf(src) === "group") searchSource(src, val ? { data18_scene_url: val } : {});
+      else if (roleOf(src) === "store") searchSource(src, /^https?:/i.test(val) ? { store_url: val } : (val ? { term: val } : {}));
       else {
         const id = val.match(/\/scenes\/([0-9a-f-]{8,})/i)?.[1] || (/^[0-9a-f-]{36}$/i.test(val) ? val : null);
         searchSource(src, id ? { remote_id: id } : { term: val });
@@ -710,7 +737,7 @@
       for (const [src, r] of Object.entries(work.picked)) {
         if (!r?.needsScrape) continue;
         h.setStatus(`Reading the ${r.sourceLabel} clip page…`);
-        const full = await runTask("Scrape", { source: src, record: r });
+        const full = await runTask("Workspace Scrape", { source: src, record: r }, srcInfo(src).plugin);
         const list = work.results[src];
         if (Array.isArray(list)) list[list.indexOf(r)] = full;
         work.picked[src] = full;
@@ -720,11 +747,16 @@
       record = await runTask("Resolve", { record });
       h.setStatus("");
     } catch (e) { h.setStatus(""); h.setError(e.message); return; }
-    const saved = work;
+    await checkThenApply(sceneId, record, work);
+  }
+
+  async function checkThenApply(sceneId, record, saved) {
+    const h = H();
+    const scene = saved?.sceneId === sceneId ? saved.scene : await loadScene(sceneId);
     try {
       h.setStatus("Checking for duplicates…");
       const perfIds = (record.resolvedPerformers || []).filter(p => p.localId).map(p => p.localId);
-      const phashes = (work.scene.files?.[0]?.fingerprints || []).filter(f => f.type === "phash").map(f => f.value);
+      const phashes = (scene.files?.[0]?.fingerprints || []).filter(f => f.type === "phash").map(f => f.value);
       const d = await runTask("Duplicates", { title: record.scraped.title || "", performer_ids: perfIds, scene_id: sceneId,
         phashes, remote_site_id: record.remoteSiteId || "", endpoint: record.endpoint || "" });
       h.setStatus("");
@@ -742,12 +774,12 @@
             ${H().thumb(d.paths?.screenshot, "sw-card-thumb")}
             <div class="sw-card-info"><div class="sw-card-title"><a href="/scenes/${d.id}" target="_blank" rel="noopener">${esc(d.title || `Scene ${d.id}`)}</a></div>
               <div class="sw-card-sub">${esc(d.matchReason)} · ${esc((d.performers || []).map(p => p.name).join(", "))}${d.date ? ` · ${esc(d.date)}` : ""}</div></div></div>`).join("")}
-        <p class="ss-hint">Delete & Next removes this scene; Apply anyway continues.</p>
+        <p class="swp-hint">Delete & Next removes this scene; Apply anyway continues.</p>
       </div>`;
     h.bindThumbs();
-    h.setFooter(`<button id="sw-dupe-back" class="ss-btn ss-btn-secondary">← Back</button>
-      <button id="sw-dupe-go" class="ss-btn ss-btn-primary">Apply anyway →</button>`);
-    document.getElementById("sw-dupe-back").onclick = () => { work = saved; drawSources(); };
+    h.setFooter(`<button id="sw-dupe-back" class="swp-btn swp-btn-secondary">← Back</button>
+      <button id="sw-dupe-go" class="swp-btn swp-btn-primary">Apply anyway →</button>`);
+    document.getElementById("sw-dupe-back").onclick = () => { if (saved) { work = saved; drawSources(); } else renderSources(sceneId); };
     document.getElementById("sw-dupe-go").onclick = () => openApply(sceneId, record, saved);
   }
 
@@ -755,9 +787,19 @@
     await SS().applyRecord(sceneId, record, {
       // zzz-upload starts ticked when nothing came from StashDB, so the scene
       // can be submitted there later.
-      addZzzUploadTag: !record.remoteSiteId,
-      onBack: () => { work = saved; drawSources(); },
+      addZzzUploadTag: record.remoteSiteId ? undefined : true, // undefined: your default
+      onBack: () => { if (saved) { work = saved; drawSources(); } else renderSources(sceneId); },
     });
+  }
+
+  // Tag by hand: the scene's own performers/studio, duplicate check, apply.
+  async function manualTag(sceneId) {
+    const h = H();
+    try {
+      h.setError("");
+      const record = await SS().manualRecord(sceneId);
+      await checkThenApply(sceneId, record, work?.sceneId === sceneId ? work : null);
+    } catch (e) { h.setError(e.message); }
   }
 
   // After Apply: the scene is saved; Complete Scene moves on.
@@ -765,10 +807,10 @@
     const h = H();
     h.steps(null); h.setStatus(""); h.setError("");
     h.content().innerHTML = `
-      <div class="ss-success">✓ Saved to the scene.</div>
-      <p class="ss-hint">Check the scene, then click <b>Complete Scene</b> to mark it done and go to the next one. You can also go back and apply more.</p>`;
-    h.setFooter(`<button id="sw-again" class="ss-btn ss-btn-secondary">← Back to sources</button>
-      <button id="sw-complete2" class="ss-btn ss-btn-primary">Complete Scene</button>`);
+      <div class="swp-success">✓ Saved to the scene.</div>
+      <p class="swp-hint">Check the scene, then click <b>Complete Scene</b> to mark it done and go to the next one. You can also go back and apply more.</p>`;
+    h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">← Back to sources</button>
+      <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene</button>`);
     document.getElementById("sw-again").onclick = () => (work && work.sceneId === sceneId ? drawSources() : renderSources(sceneId));
     document.getElementById("sw-complete2").onclick = () => completeScene(sceneId);
   }
@@ -793,7 +835,7 @@
     } else if (s?.mode === "scenes" && s.ids.length > 1) {
       moveQueue(1);
     } else {
-      h.content().innerHTML = `<div class="ss-success">✓ Scene complete.</div>`;
+      h.content().innerHTML = `<div class="swp-success">✓ Scene complete.</div>`;
       h.setFooter(null);
     }
   }

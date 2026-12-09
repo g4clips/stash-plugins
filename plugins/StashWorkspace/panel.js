@@ -265,11 +265,13 @@
     // into stash_ids, merged with (not replacing) whatever endpoints the
     // scene already has, so find_duplicate_scenes' stash_id tier picks up
     // scenes scraped via SuperScrape, not just Data18StashDB.
-    if (stashDbIds) {
+    // One stash_id per stash-box picked; replaces any older id for the same box.
+    const newIds = Array.isArray(stashDbIds) ? stashDbIds : (stashDbIds ? [stashDbIds] : []);
+    if (newIds.length) {
       const existing = (current.stash_ids || [])
-        .filter(s => !(s.stash_id === stashDbIds.stash_id && s.endpoint === stashDbIds.endpoint))
+        .filter(s => !newIds.some(n => n.endpoint === s.endpoint))
         .map(s => ({ stash_id: s.stash_id, endpoint: s.endpoint }));
-      input.stash_ids = [...existing, { stash_id: stashDbIds.stash_id, endpoint: stashDbIds.endpoint }];
+      input.stash_ids = [...existing, ...newIds.map(n => ({ stash_id: n.stash_id, endpoint: n.endpoint }))];
     }
     await gql(`mutation U($input:SceneUpdateInput!){sceneUpdate(input:$input){id}}`, { input });
   }
@@ -999,7 +1001,8 @@
       setStatus("Writing to scene…");
 
       try {
-        const stashDbIds = (opts.viaStashDb && scrapeOutput?.remoteSiteId && opts.stashDbBox?.endpoint)
+        const stashDbIds = scrapeOutput?.stashIds?.length ? scrapeOutput.stashIds
+          : (opts.viaStashDb && scrapeOutput?.remoteSiteId && opts.stashDbBox?.endpoint)
           ? { stash_id: scrapeOutput.remoteSiteId, endpoint: opts.stashDbBox.endpoint }
           : null;
         const effectiveZzzUpload = ws ? document.getElementById("swp-ws-zzz").checked

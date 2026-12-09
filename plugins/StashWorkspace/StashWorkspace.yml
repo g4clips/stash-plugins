@@ -1,6 +1,6 @@
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (Workspace - Data18, Stash-box, Store Sites).
-version: "0.3.3"
+version: "0.3.4"
 
 exec:
   - python
@@ -24,7 +24,7 @@ settings:
     type: BOOLEAN
   addZzzUploadTagDefault:
     displayName: Add zzz-upload by default
-    description: Starts "Add zzz-upload tag" ticked even when the scene came from StashDB (it is always ticked when nothing came from a stash-box).
+    description: Starts "Add zzz-upload tag" ticked even when the scene came from StashDB (it is always ticked when nothing came from stashdb.org).
     type: BOOLEAN
   proxyUrl:
     displayName: Outbound Proxy URL (optional)

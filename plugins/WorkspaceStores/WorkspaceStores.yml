@@ -1,7 +1,7 @@
 # requires: StashWorkspace
 name: Workspace - Store Sites
 description: Store source for StashWorkspace -- iWantClips, ManyVids, Clips4Sale and goddesssnow, with a Known Stores tab.
-version: "0.1.0"
+version: "0.1.1"
 
 exec:
   - python

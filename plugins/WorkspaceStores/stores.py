@@ -166,9 +166,13 @@ def search(ctx, query):
         psm = cfg.get("performerStoreMap") or {}
         for name in names:
             if auto:
-                entry = psm.get(sk.normalize(name))
-                if entry:
-                    stores.append({**entry, "displayName": entry.get("displayName") or name})
+                # Every known store for this performer: exact key, or (for
+                # names of 5+ letters) a key/name containing it -- a performer
+                # can have stores on several sites under slightly different names.
+                norm = sk.normalize(name)
+                for key, entry in psm.items():
+                    if key == norm or (len(norm) >= 5 and (norm in key or norm in sk.normalize(entry.get("displayName")))):
+                        stores.append({**entry, "displayName": entry.get("displayName") or name})
                 continue
             found = sk.discover(name, cfg, proxy_url=_proxy(ctx, cfg))
             if found.get("confidence") == "confident":

@@ -8,7 +8,13 @@ One workspace for finding and applying scene metadata from many sources.
 - **Workspace** button on the Scenes page: every scene on the page, one after
   another (replaces TaggingWorkspace).
 - **Sources** (`sources/`): Data18 (movies and scenes), StashDB and ThePornDB
-  (any stash-box set up in Stash). Each returns the same record shape; the
+  (any stash-box set up in Stash; a file's phash is tried first), and store
+  sites — iWantClips, ManyVids, Clips4Sale, goddesssnow (`storekit.py`, moved
+  from SuperScrape; known stores and catalog caches stay in SuperScrape's
+  settings, shared). Stores are searched automatically only when the filename
+  or a performer has a known store; their Search button also checks the store
+  directories, or takes a pasted store/clip URL. A likely-duplicate check runs
+  before applying. Each returns the same record shape; the
   picked results are combined and sent to SuperScrape's Compare & Apply
   screen (TagChips, tag groups, studio/performer pickers, Mark Organized,
   zzz-upload — pre-ticked when nothing came from StashDB).

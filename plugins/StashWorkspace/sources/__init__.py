@@ -15,9 +15,9 @@ sources filled in (for example Data18's performers feed the StashDB search).
 To add a source: drop a module in this folder and list it in SOURCES.
 """
 
-from . import data18, stashbox
+from . import data18, stashbox, stores
 
-SOURCES = [data18, *stashbox.SOURCES]
+SOURCES = [data18, *stashbox.SOURCES, stores]
 
 
 def get(source_id):

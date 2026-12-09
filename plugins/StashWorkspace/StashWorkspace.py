@@ -4,7 +4,8 @@
 Tasks (all return {"ok": bool, "output"|"error"} through the result tag):
   sources     -> which metadata sources exist and are set up
   group_info  -> a group source's movie data (scene count, lengths)
-  search      -> candidate records from one source
+  search      -> candidate records from one source (+ notes)
+  scrape      -> full record for a picked light result
   resolve     -> match a (possibly merged) record's names against local Stash
 
 Dependencies: requests, beautifulsoup4 (same as SuperScrape/Data18StashDB).
@@ -42,8 +43,20 @@ def main():
             output = src.group_info(ctx, arg_json(args, "query", {}))
         elif mode == "search":
             src = sources.get(args.get("source", ""))
-            records = src.search(ctx, arg_json(args, "query", {}))
-            output = {"records": [resolve_record(ctx, r) for r in records]}
+            found = src.search(ctx, arg_json(args, "query", {}))
+            records, notes = (found["records"], found.get("notes") or []) if isinstance(found, dict) else (found, [])
+            output = {"records": [resolve_record(ctx, r) for r in records], "notes": notes}
+        elif mode == "scrape":
+            # Full details for a picked light result (store search hits).
+            src = sources.get(args.get("source", ""))
+            output = resolve_record(ctx, src.scrape(ctx, arg_json(args, "record", {})))
+        elif mode == "duplicates":
+            import storekit as sk
+            dupes = sk.find_duplicate_scenes(
+                args.get("title", ""), arg_json(args, "performer_ids", []), args.get("scene_id", ""),
+                arg_json(args, "phashes", []), ctx.stash_url, ctx.api_key,
+                remote_site_id=args.get("remote_site_id") or None, endpoint=args.get("endpoint") or None)
+            output = {"duplicates": [d for d in dupes if d["id"] != args.get("scene_id")]}
         elif mode == "resolve":
             output = resolve_record(ctx, arg_json(args, "record", {}))
         else:

@@ -1,7 +1,7 @@
 # requires: SuperScrape
 name: StashWorkspace
-description: One workspace for finding and applying scene metadata from many sources (Data18, StashDB, ThePornDB...), for single scenes, a page of scenes, or a group's virtual scenes.
-version: "0.1.1"
+description: One workspace for finding and applying scene metadata from many sources (Data18, StashDB, ThePornDB, iWantClips, ManyVids, Clips4Sale, goddesssnow), for single scenes, a page of scenes, or a group's virtual scenes.
+version: "0.2.0"
 
 exec:
   - python
@@ -38,6 +38,14 @@ tasks:
     description: Searches one source for a scene. Pass 'source' and 'query' (JSON).
     defaultArgs:
       mode: search
+  - name: Scrape
+    description: Full details for a picked search result (store sites). Pass 'source' and 'record' (JSON).
+    defaultArgs:
+      mode: scrape
+  - name: Duplicates
+    description: Likely duplicate local scenes for a record (stash_id, performers + title, phash).
+    defaultArgs:
+      mode: duplicates
   - name: Resolve
     description: Matches a record's performers, studio and tags against local Stash. Pass 'record' (JSON).
     defaultArgs:

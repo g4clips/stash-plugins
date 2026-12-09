@@ -31,3 +31,6 @@
 .sw-card-pick { width: 1.2rem; color: #4c9be8; font-weight: 700; }
 .sw-pick { background: rgba(0,0,0,.3); color: inherit; border: 1px solid rgba(255,255,255,.2); border-radius: 4px; padding: .2rem; max-width: 16rem; }
 .sw-pos { font-size: .85rem; opacity: .8; }
+.sw-note { font-size: .85rem; color: #f0c36d; margin: .2rem 0 .4rem; }
+.sw-badge { font-size: .7rem; font-weight: 600; background: rgba(117,214,143,.2); color: #75d68f; border-radius: 3px; padding: 0 .3rem; margin-left: .3rem; }
+.sw-dupes .sw-card { cursor: default; }

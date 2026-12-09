@@ -76,6 +76,17 @@ class StashBoxSource:
             d = self.gql(ctx, f"query($id: ID!) {{ findScene(id: $id) {{ {SCENE_FIELDS} }} }}",
                          {"id": query["remote_id"]})
             return [self.to_record(ctx, d["findScene"])] if d.get("findScene") else []
+        # A file's phash finds the exact scene, as Stash's own scraper does.
+        if query.get("phash") and not query.get("term"):
+            d = self.gql(ctx, f"""query($fp: [[FingerprintQueryInput!]!]!) {{
+                findScenesBySceneFingerprints(fingerprints: $fp) {{ {SCENE_FIELDS} }} }}""",
+                         {"fp": [[{"hash": query["phash"], "algorithm": "PHASH"}]]})
+            hits = (d.get("findScenesBySceneFingerprints") or [[]])[0] or []
+            if hits:
+                out = [self.to_record(ctx, s) for s in hits]
+                for r in out:
+                    r["matchType"] = "fingerprint"
+                return out
         term = (query.get("term") or "").strip() or self.build_term(query)
         if not term:
             return []

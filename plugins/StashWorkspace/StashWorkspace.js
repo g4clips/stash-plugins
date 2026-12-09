@@ -94,7 +94,7 @@
   }
 
   const SCENE_FIELDS = `id title date details urls organized custom_fields
-    files { id basename duration }
+    files { id basename duration fingerprints { type value } }
     studio { id name }
     performers { id name }
     stash_ids { endpoint stash_id }
@@ -178,7 +178,6 @@
       add("Delete & Next", () => SS().confirmDelete(targetId));
     }
     if (targetId !== s?.originalId) {
-      add("Store sites", () => SS().scrape(targetId));
       add("Tag manually", () => SS().manual(targetId));
       add("Complete Scene", () => completeScene(targetId), { primary: true, id: "sw-complete" });
     }
@@ -486,6 +485,8 @@
       group_id: gi?.group.id || "",
       group_urls: gi?.group.urls || [],
       scene_index: gi && gi.scene_index !== 99 ? gi.scene_index : null,
+      filename: scene.files?.[0]?.basename || "",
+      phash: (scene.files?.[0]?.fingerprints || []).find(f => f.type === "phash")?.value || "",
     };
   }
 
@@ -499,27 +500,36 @@
     try {
       const scene = await loadScene(sceneId);
       const srcs = await availableSources();
-      work = { sceneId, scene, query: baseQuery(scene), srcs, results: {}, picked: {}, errors: {} };
+      work = { sceneId, scene, query: baseQuery(scene), srcs, results: {}, picked: {}, errors: {}, notes: {} };
       h.setStatus("");
       drawSources();
       // Data18 first (it knows the performers), then StashDB with them.
       if (work.query.scene_index || (work.query.urls || []).some(u => u.includes("data18.com/scenes/"))) {
         await searchSource("data18");
       }
+      // Store sites only when the filename or a performer has a known store;
+      // their Search button also checks the store directories.
+      if (srcOk("stores") && (work.query.filename || work.query.performers.length)) await searchSource("stores", { auto: true });
       if (srcOk("stashdb")) await searchSource("stashdb");
     } catch (e) { h.setStatus(""); h.setError(e.message); }
   }
 
   const srcOk = id => work?.srcs.some(s => s.id === id && s.available);
 
+  // The pick the other sources should search with: Data18, else a store clip.
+  const reference = () => work.picked.data18 || work.picked.stores || null;
+
   function queryFor(sourceId, extra = {}) {
     const q = { ...work.query, ...extra };
-    const d18 = work.picked.data18;
-    if (sourceId !== "data18" && d18) {
-      q.studio = d18.studioName || q.studio;
-      if (d18.scraped.performers?.length) q.performers = d18.scraped.performers;
-      q.title = d18.scraped.title || q.title;
+    const ref = reference();
+    if (ref && sourceId !== ref.source && sourceId !== "data18" && sourceId !== "stores") {
+      q.studio = ref.studioName || q.studio;
+      if (ref.scraped.performers?.length) q.performers = ref.scraped.performers;
+      q.title = ref.scraped.title || q.title;
+      // Store studios are performer names, so search performer + title instead.
+      if (ref.source === "stores" && !q.term) q.term = [ref.scraped.performers?.[0] || ref.studioName, ref.scraped.title].filter(Boolean).join(" ");
     }
+    if (q.term || q.remote_id) delete q.phash;
     return q;
   }
 
@@ -527,18 +537,15 @@
     if (!work) return;
     const mine = work;
     mine.errors[sourceId] = "";
+    mine.notes[sourceId] = [];
     mine.results[sourceId] = "loading";
     drawSources();
     try {
       const out = await runTask("Search", { source: sourceId, query: queryFor(sourceId, extra) });
       if (work !== mine) return;
       mine.results[sourceId] = out.records;
-      // A single Data18 hit, or a stash-box hit that is clearly this scene, is preselected.
-      if (out.records.length === 1 || (sourceId === "data18" && out.records.length)) mine.picked[sourceId] = out.records[0];
-      else if (sourceId !== "data18") {
-        const best = bestMatch(out.records);
-        if (best) mine.picked[sourceId] = best;
-      }
+      mine.notes[sourceId] = out.notes || [];
+      mine.picked[sourceId] = autoPick(sourceId, out.records) || null;
     } catch (e) {
       if (work !== mine) return;
       mine.results[sourceId] = [];
@@ -547,17 +554,34 @@
     drawSources();
   }
 
-  // A stash-box result whose performers all match Data18's and whose date
-  // matches is preselected; otherwise you choose.
-  function bestMatch(records) {
-    const d18 = work.picked.data18;
-    if (!d18) return null;
-    const want = new Set((d18.scraped.performers || []).map(n => n.toLowerCase()));
+  // Word-pair overlap of two titles, 0..1 ("Bikini Snap and Pay" vs "Bikini Snap & Pay").
+  function similar(a, b) {
+    const grams = t => { const x = String(t || "").toLowerCase().replace(/[^a-z0-9]/g, ""); const g = new Set(); for (let i = 0; i < x.length - 1; i++) g.add(x.slice(i, i + 2)); return g; };
+    const A = grams(a), B = grams(b);
+    if (!A.size || !B.size) return 0;
+    let n = 0; A.forEach(g => { if (B.has(g)) n++; });
+    return (2 * n) / (A.size + B.size);
+  }
+
+  // Preselect only what is clearly this scene; otherwise you choose.
+  function autoPick(sourceId, records) {
+    if (!records.length) return null;
+    if (sourceId === "data18") return records[0];
+    if (records[0].matchType === "fingerprint" && records.length === 1) return records[0];
+    const ref = reference();
+    const fileTitle = (work.query.filename || "").replace(/\.[^.]+$/, "").split(" - ").slice(1).join(" - ") || work.query.title;
+    if (sourceId === "stores") {
+      const best = records.map(r => ({ r, s: similar(r.scraped.title, fileTitle) })).sort((a, b) => b.s - a.s)[0];
+      return best && best.s >= 0.8 ? best.r : null;
+    }
+    if (!ref) return null;
+    const want = new Set((ref.scraped.performers || []).map(n => n.toLowerCase()));
     const scored = records.map(r => {
       const got = (r.scraped.performers || []).map(n => n.toLowerCase());
       const overlap = got.filter(n => want.has(n)).length;
-      const sameDate = d18.scraped.date && r.scraped.date === d18.scraped.date;
-      return { r, score: overlap * 2 + (sameDate ? 3 : 0) + (want.size && overlap === want.size ? 2 : 0) };
+      const sameDate = ref.scraped.date && r.scraped.date === ref.scraped.date;
+      const title = similar(r.scraped.title, ref.scraped.title) >= 0.8;
+      return { r, score: overlap * 2 + (sameDate ? 3 : 0) + (want.size && overlap === want.size ? 2 : 0) + (title ? 4 : 0) };
     }).sort((a, b) => b.score - a.score);
     return scored[0] && scored[0].score >= 5 ? scored[0].r : null;
   }
@@ -569,10 +593,10 @@
       <div class="sw-card ${picked ? "sw-card-picked" : ""}" data-src="${sourceId}" data-i="${i}">
         ${H().thumb(r.thumbnail, "sw-card-thumb")}
         <div class="sw-card-info">
-          <div class="sw-card-title">${esc(sc.title || "(no title)")}</div>
+          <div class="sw-card-title">${esc(sc.title || "(no title)")}${r.matchType === "fingerprint" ? ` <span class="sw-badge">fingerprint match</span>` : ""}</div>
           <div class="sw-card-sub">${esc([r.studioName, sc.date].filter(Boolean).join(" · "))}</div>
           <div class="sw-card-sub">${esc((sc.performers || []).join(", "))}</div>
-          <div class="sw-card-sub"><a href="${esc(r.contentUrl)}" target="_blank" rel="noopener">${esc(r.sourceLabel)} ↗</a>${(sc.keywords || []).length ? ` · ${sc.keywords.length} tags` : ""}</div>
+          <div class="sw-card-sub"><a href="${esc(r.contentUrl)}" target="_blank" rel="noopener">${esc(r.sourceLabel)} ↗</a>${(sc.keywords || []).length ? ` · ${sc.keywords.length} tags` : ""}${r.needsScrape ? " · full details load when combined" : ""}</div>
         </div>
         <div class="sw-card-pick">${picked ? "✓" : ""}</div>
       </div>`;
@@ -589,11 +613,14 @@
       let body;
       if (res === "loading") body = `<p class="sw-muted">Searching ${esc(src.label)}…</p>`;
       else if (res === undefined) body = `<p class="sw-muted">Not searched yet.</p>`;
-      else if (!res.length) body = `<p class="sw-muted">${err ? `⚠ ${esc(err)}` : "No results."}</p>`;
+      else if (!res.length) body = err ? `<p class="sw-muted">⚠ ${esc(err)}</p>` : ((work.notes[src.id] || []).length ? "" : `<p class="sw-muted">No results.</p>`);
       else body = res.map((r, i) => recordCard(src.id, r, i)).join("");
+      if (res !== "loading") body = (work.notes[src.id] || []).map(n => `<p class="sw-note">${esc(n)}</p>`).join("") + body;
       const term = res && res !== "loading" && res[0]?.searchTerm;
       const searchRow = src.id === "data18"
         ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="data18.com/scenes/… URL" />`
+        : src.id === "stores"
+        ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="Store or clip URL, or title words" value="${esc(term || "")}" />`
         : `<input class="sw-input" id="sw-q-${src.id}" placeholder="Search terms or ${esc(src.label)} scene URL" value="${esc(term || "")}" />`;
       return `
         <div class="sw-src">
@@ -620,14 +647,15 @@
       const r = work.results[src][+c.dataset.i];
       work.picked[src] = work.picked[src] === r ? null : r;
       drawSources();
-      // A different Data18 pick changes what StashDB should look for.
-      if (src === "data18" && work.picked.data18 && srcOk("stashdb") && !work.picked.stashdb) searchSource("stashdb");
+      // A new Data18 or store pick changes what StashDB should look for.
+      if ((src === "data18" || src === "stores") && work.picked[src] && srcOk("stashdb") && !work.picked.stashdb) searchSource("stashdb");
     });
     h.content().querySelectorAll(".sw-unpick").forEach(b => b.onclick = () => { work.picked[b.dataset.src] = null; drawSources(); });
     h.content().querySelectorAll(".sw-go").forEach(b => b.onclick = () => {
       const val = document.getElementById(`sw-q-${b.dataset.src}`).value.trim();
       const src = b.dataset.src;
       if (src === "data18") searchSource(src, val ? { data18_scene_url: val } : {});
+      else if (src === "stores") searchSource(src, /^https?:/i.test(val) ? { store_url: val } : (val ? { term: val } : {}));
       else {
         const id = val.match(/\/scenes\/([0-9a-f-]{8,})/i)?.[1] || (/^[0-9a-f-]{36}$/i.test(val) ? val : null);
         searchSource(src, id ? { remote_id: id } : { term: val });
@@ -679,12 +707,51 @@
     const sceneId = work.sceneId;
     let record;
     try {
+      for (const [src, r] of Object.entries(work.picked)) {
+        if (!r?.needsScrape) continue;
+        h.setStatus(`Reading the ${r.sourceLabel} clip page…`);
+        const full = await runTask("Scrape", { source: src, record: r });
+        const list = work.results[src];
+        if (Array.isArray(list)) list[list.indexOf(r)] = full;
+        work.picked[src] = full;
+      }
       record = combine();
       h.setStatus("Matching performers, studio and tags in Stash…");
       record = await runTask("Resolve", { record });
       h.setStatus("");
     } catch (e) { h.setStatus(""); h.setError(e.message); return; }
     const saved = work;
+    try {
+      h.setStatus("Checking for duplicates…");
+      const perfIds = (record.resolvedPerformers || []).filter(p => p.localId).map(p => p.localId);
+      const phashes = (work.scene.files?.[0]?.fingerprints || []).filter(f => f.type === "phash").map(f => f.value);
+      const d = await runTask("Duplicates", { title: record.scraped.title || "", performer_ids: perfIds, scene_id: sceneId,
+        phashes, remote_site_id: record.remoteSiteId || "", endpoint: record.endpoint || "" });
+      h.setStatus("");
+      if (d.duplicates.length) { drawDuplicates(sceneId, record, d.duplicates, saved); return; }
+    } catch (e) { h.setStatus(""); /* a failed check shouldn't block applying */ }
+    openApply(sceneId, record, saved);
+  }
+
+  function drawDuplicates(sceneId, record, dupes, saved) {
+    const h = H();
+    h.content().innerHTML = `
+      <div class="sw-dupes">
+        <p class="sw-note">⚠ ${dupes.length === 1 ? "This looks like it may already be in Stash" : `${dupes.length} scenes in Stash look like this one`}:</p>
+        ${dupes.map(d => `<div class="sw-card">
+            ${H().thumb(d.paths?.screenshot, "sw-card-thumb")}
+            <div class="sw-card-info"><div class="sw-card-title"><a href="/scenes/${d.id}" target="_blank" rel="noopener">${esc(d.title || `Scene ${d.id}`)}</a></div>
+              <div class="sw-card-sub">${esc(d.matchReason)} · ${esc((d.performers || []).map(p => p.name).join(", "))}${d.date ? ` · ${esc(d.date)}` : ""}</div></div></div>`).join("")}
+        <p class="ss-hint">Delete & Next removes this scene; Apply anyway continues.</p>
+      </div>`;
+    h.bindThumbs();
+    h.setFooter(`<button id="sw-dupe-back" class="ss-btn ss-btn-secondary">← Back</button>
+      <button id="sw-dupe-go" class="ss-btn ss-btn-primary">Apply anyway →</button>`);
+    document.getElementById("sw-dupe-back").onclick = () => { work = saved; drawSources(); };
+    document.getElementById("sw-dupe-go").onclick = () => openApply(sceneId, record, saved);
+  }
+
+  async function openApply(sceneId, record, saved) {
     await SS().applyRecord(sceneId, record, {
       // zzz-upload starts ticked when nothing came from StashDB, so the scene
       // can be submitted there later.

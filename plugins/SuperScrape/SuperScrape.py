@@ -171,7 +171,10 @@ def read_config(stash_url, api_key):
 
 
 def write_config(stash_url, api_key, patch):
-    current = read_config(stash_url, api_key)
+    # Merge into the full stored settings, not read_config()'s subset, so
+    # settings only the JS side knows about (zzz-upload defaults) survive.
+    data = local_gql(stash_url, api_key, "{ configuration { plugins } }")
+    current = dict((data["configuration"]["plugins"] or {}).get(PLUGIN_ID) or {})
     merged = {**current, **patch}
     local_gql(stash_url, api_key,
         "mutation Configure($id: ID!, $input: Map!) { configurePlugin(plugin_id: $id, input: $input) }",

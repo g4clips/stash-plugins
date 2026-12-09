@@ -94,6 +94,8 @@
     if (site === "clips4sale") return "Clips4Sale";
     if (site === "goddesssnow") return "Goddess Snow";
     if (site === "stashdb") return "StashDB";
+    if (site === "data18") return "Data18";
+    if (site === "tpdb") return "ThePornDB";
     if (site === "manual") return "manual";
     return site || "?";
   }
@@ -380,9 +382,11 @@
       const ids = resolvedPerformers.filter(p => selPerfNames.includes(p.name) && p.localId).map(p => p.localId);
       if (ids.length) input.performer_ids = ids;
     }
-    if (fieldChecks.urls && contentUrl) {
+    if (fieldChecks.urls) {
+      // Merge, never replace: keeps a virtual scene's ?t= link to its original.
       const existing = current.urls || [];
-      if (!existing.includes(contentUrl)) input.urls = [...existing, contentUrl];
+      const merged = [...new Set([...existing, contentUrl, ...(scraped.urls || [])].filter(Boolean))];
+      if (merged.length !== existing.length) input.urls = merged;
     }
     if (coverPick === "scraped" && scrapedThumbnail) input.cover_image = scrapedThumbnail;
     // Tags are always additive (merge, not replace), independent of the
@@ -621,11 +625,13 @@
   }
 
   window.SuperScrape = {
-    open(sceneId, hooks) {
+    // initialRender lets a caller (StashWorkspace) draw its own first screen
+    // in the panel instead of starting SuperScrape's scrape flow.
+    open(sceneId, hooks, initialRender) {
       closeModal();
       ws = hooks;
       if (!readDock()) setDock("right");
-      openModal(sceneId);
+      openModal(sceneId, initialRender);
       const bar = document.createElement("div");
       bar.id = "ss-wsbar";
       document.getElementById("ss-box").appendChild(bar);
@@ -634,6 +640,7 @@
     },
     close() { ws = null; closeModal(); },
     manual: renderManual,
+    scrape: id => switchTab(id, "scrape"), // SuperScrape's own store-site flow
     // Remember what the scene now has saved, however it got there (panel,
     // Visage, Edit tab), for the paste icons on the next scene.
     async remember(sceneId) {
@@ -642,6 +649,34 @@
         const toRef = x => ({ localId: x.id, name: x.name });
         saveLast(d.findScene.studio ? toRef(d.findScene.studio) : null, d.findScene.performers.map(toRef));
       } catch (_) { /* paste just keeps the older value */ }
+    },
+    // Panel pieces another plugin can draw into while the workspace is open.
+    host: { content: getContent, setStatus, setError, setFooter, steps: renderStepTracker, esc, thumb: thumbWithHover, bindThumbs: bindThumbHovers, target: showTargetScene },
+    // Open the Compare & Apply screen for a record from another source. The
+    // record uses the same shape as a "Scrape Clip" result (scraped,
+    // resolvedPerformers, resolvedStudio, resolvedTags) plus source,
+    // sourceLabel, contentUrl, thumbnail, and remoteSiteId/endpoint when it
+    // came from a stash-box (so its stash_id is written too).
+    async applyRecord(sceneId, record, extra = {}) {
+      setError(""); setStatus("Loading scene…");
+      try {
+        const current = await fetchCurrentScene(sceneId);
+        let cfg = {};
+        try { cfg = await readConfig(); } catch (_) { /* defaults below */ }
+        setStatus("");
+        const opts = {
+          markOrganized: extra.markOrganized ?? !!cfg.markOrganizedDefault,
+          addZzzUploadTag: extra.addZzzUploadTag ?? !!cfg.addZzzUploadTagDefault,
+          skipZzzUploadForStashDb: false,
+          viaStashDb: !!(record.remoteSiteId && record.endpoint),
+          stashDbBox: record.endpoint ? { endpoint: record.endpoint } : null,
+          onBack: extra.onBack,
+        };
+        const storeInfo = { site: record.source || "manual", displayName: record.sourceLabel || "" };
+        renderApply(sceneId, current, null, null, storeInfo, null, null, record, record.contentUrl || "", record.thumbnail || "", opts);
+      } catch (e) {
+        setStatus(""); setError(e.message);
+      }
     },
     async confirmDelete(sceneId) {
       const current = await fetchCurrentScene(sceneId);

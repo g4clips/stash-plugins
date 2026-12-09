@@ -1,0 +1,44 @@
+# requires: SuperScrape
+name: StashWorkspace
+description: One workspace for finding and applying scene metadata from many sources (Data18, StashDB, ThePornDB...), for single scenes, a page of scenes, or a group's virtual scenes.
+version: "0.1.0"
+
+exec:
+  - python
+  - "{pluginDir}/StashWorkspace.py"
+
+interface: raw
+
+ui:
+  requires:
+    - SuperScrape
+  javascript:
+    - StashWorkspace.js
+  css:
+    - StashWorkspace.css
+
+settings:
+  proxyUrl:
+    displayName: Outbound Proxy URL (optional)
+    description: >
+      HTTP/HTTPS proxy for scraping sites such as data18.com. Leave blank to
+      use Data18StashDB's proxy setting if it has one, otherwise no proxy.
+    type: STRING
+
+tasks:
+  - name: Sources
+    description: Lists the metadata sources and whether each is set up.
+    defaultArgs:
+      mode: sources
+  - name: Group Info
+    description: Movie data for a group (scene count and lengths) from a group source such as Data18.
+    defaultArgs:
+      mode: group_info
+  - name: Search
+    description: Searches one source for a scene. Pass 'source' and 'query' (JSON).
+    defaultArgs:
+      mode: search
+  - name: Resolve
+    description: Matches a record's performers, studio and tags against local Stash. Pass 'record' (JSON).
+    defaultArgs:
+      mode: resolve

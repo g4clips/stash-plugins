@@ -1,0 +1,33 @@
+/* StashWorkspace: draws inside SuperScrape's panel (ss-* classes come from there). */
+.sw-muted { opacity: .65; font-size: .85rem; }
+.sw-ok { color: #75d68f; font-size: .85rem; margin-left: .4rem; }
+.sw-todo { color: #f0c36d; font-size: .85rem; }
+.sw-h, .sw-scene-h { font-weight: 600; font-size: 1.05rem; margin: .2rem 0 .6rem; }
+.sw-sub { font-weight: 600; margin: 1rem 0 .4rem; display: flex; align-items: center; gap: .5rem; }
+.sw-d18 { background: rgba(255,255,255,.04); border-radius: 6px; padding: .5rem .6rem; }
+.sw-d18-sum { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .3rem; }
+.sw-table { width: 100%; font-size: .85rem; border-collapse: collapse; }
+.sw-table th, .sw-table td { padding: .15rem .35rem; text-align: left; border-bottom: 1px solid rgba(255,255,255,.07); }
+.sw-create { border: 1px dashed rgba(255,255,255,.2); border-radius: 6px; padding: .5rem .6rem; margin-top: .8rem; }
+.sw-create-btns { display: flex; gap: .4rem; flex-wrap: wrap; margin: .3rem 0; }
+.sw-vs-row { display: grid; grid-template-columns: 6.5rem 9.5rem 1fr auto auto; gap: .4rem; align-items: center;
+  padding: .3rem .2rem; border-bottom: 1px solid rgba(255,255,255,.07); font-size: .9rem; }
+.sw-vs-done { opacity: .7; }
+.sw-vs-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-alldone { margin: .8rem 0; }
+.sw-src { margin: .6rem 0 1rem; }
+.sw-src-h { font-weight: 600; display: flex; gap: .5rem; align-items: center; margin-bottom: .3rem; }
+.sw-src-search { display: flex; gap: .3rem; margin-bottom: .4rem; }
+.sw-input { flex: 1; min-width: 0; background: rgba(0,0,0,.25); color: inherit; border: 1px solid rgba(255,255,255,.2);
+  border-radius: 4px; padding: .2rem .4rem; font-size: .85rem; }
+.sw-card { display: flex; gap: .6rem; padding: .4rem; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+.sw-card:hover { background: rgba(255,255,255,.05); }
+.sw-card-picked { border-color: #4c9be8; background: rgba(76,155,232,.12); }
+.sw-card-thumb { width: 120px; height: 68px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
+.sw-card .ss-thumb-wrap { flex-shrink: 0; }
+.sw-card-info { flex: 1; min-width: 0; }
+.sw-card-title { font-weight: 600; }
+.sw-card-sub { font-size: .8rem; opacity: .8; }
+.sw-card-pick { width: 1.2rem; color: #4c9be8; font-weight: 700; }
+.sw-pick { background: rgba(0,0,0,.3); color: inherit; border: 1px solid rgba(255,255,255,.2); border-radius: 4px; padding: .2rem; max-width: 16rem; }
+.sw-pos { font-size: .85rem; opacity: .8; }

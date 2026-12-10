@@ -184,8 +184,8 @@
       const pick = document.createElement("select");
       pick.id = "sw-pick";
       pick.className = "sw-pick";
-      pick.title = "Pick a virtual scene";
-      pick.onchange = () => pick.value === "overview" ? renderOverview() : processVirtual(pick.value);
+      pick.title = "Pick what to work on";
+      pick.onchange = () => pick.value === "overview" ? renderOverview() : processVirtual(pick.value === "source" ? s.originalId : pick.value);
       bar.appendChild(pick);
       buttons.push(pick);
       fillPicker(targetId);
@@ -196,10 +196,9 @@
       add("Skip", () => moveQueue(1));
       add("Delete & Next", () => SS().confirmDelete(targetId));
     }
-    if (targetId !== s?.originalId) {
-      add("Tag manually", () => manualTag(targetId));
-      add("Complete Scene", () => completeScene(targetId), { primary: true, id: "sw-complete" });
-    }
+    // Complete Scene lives on the screen after Apply (and as "Complete without
+    // changes" on the sources screen), so the toolbar has no second blue button.
+    add("Tag manually", () => manualTag(readSession()?.targetId || targetId));
     add("Exit", exitWorkspace);
     const onBusy = b => buttons.forEach(x => { x.disabled = b || x.dataset.off === "1"; });
     busyListeners.clear();
@@ -212,9 +211,11 @@
     if (!pick || !s) return;
     const vs = await virtualScenes(s.groupId);
     const done = vs.filter(isDone).length;
+    const original = await loadScene(s.originalId).catch(() => null);
     pick.innerHTML = `<option value="overview">Overview (${done}/${vs.length} complete)</option>` +
+      `<option value="source">${isDone(original) ? "✓" : "○"} Source scene (the full movie)</option>` +
       vs.map(v => `<option value="${v.id}">${isDone(v) ? "✓" : "○"} Scene ${v.index} · ${esc(fmt(v.start))}</option>`).join("");
-    pick.value = vs.some(v => v.id === targetId) ? targetId : "overview";
+    pick.value = targetId === s.originalId ? "source" : (vs.some(v => v.id === targetId) ? targetId : "overview");
     const pos = document.querySelector(".sw-pos");
     if (pos) pos.textContent = `Virtual scenes: ${done} of ${vs.length} complete`;
   }
@@ -329,31 +330,52 @@
       const original = await loadScene(s.originalId);
       const group = original.groups.find(g => g.group.id === s.groupId).group;
       const vs = await virtualScenes(s.groupId);
+      const marks = await boundaryMarks(original.id);
       h.setStatus(vs.length ? "" : "Reading Data18…");
       let movie = null, movieErr = "";
       try { movie = await groupMovie(group); } catch (e) { movieErr = e.message; }
       h.setStatus("");
-      drawOverview(original, group, vs, movie, movieErr);
+      drawOverview(original, group, vs, movie, movieErr, marks);
     } catch (e) {
       h.setStatus(""); h.setError(e.message);
     }
   }
 
-  function drawOverview(original, group, vs, movie, movieErr) {
+  // zzz-virtual markers on the original, oldest first: each is where a
+  // virtual scene starts. A marker with no scene yet is the start of the
+  // scene being marked (its end is the next mark).
+  async function boundaryMarks(originalId) {
+    const d = await gql(`query($id: ID!) { findScene(id: $id) { scene_markers { id seconds primary_tag { name } } } }`, { id: originalId });
+    return d.findScene.scene_markers.filter(m => m.primary_tag?.name === "zzz-virtual")
+      .map(m => ({ id: m.id, seconds: Math.floor(m.seconds) })).sort((x, y) => x.seconds - y.seconds);
+  }
+
+  // Where the next virtual scene starts: the newest mark after the last
+  // virtual scene, or 0 when nothing is marked yet; null when the last
+  // scene already runs to the end of the file.
+  function openStartOf(vs, marks) {
+    const lastStart = vs.length ? vs[vs.length - 1].start : -1;
+    const pending = marks.filter(m => m.seconds > lastStart);
+    if (pending.length) return pending[pending.length - 1].seconds;
+    return vs.length ? null : 0;
+  }
+
+  function drawOverview(original, group, vs, movie, movieErr, marks = []) {
     const h = H();
     const fileDur = original.files?.[0]?.duration ?? null;
     const d18 = movie?.scenes || [];
     const done = vs.filter(isDone).length;
-    // The newest virtual scene is the "open" one: it runs until the next mark.
-    const openIdx = Math.max(vs.length, 1);
-    const finished = isClosed(group.id) || (d18.length ? vs.length >= d18.length : false);
-    // Where Data18 says the next scene starts (or the open scene's lengths
-    // added up), to jump close to the boundary.
-    const cum = []; d18.reduce((t, x, i) => (cum[i] = t + (x.lengthSeconds || 0)), 0);
-    const expectedEnd = d18.length && openIdx < d18.length
-      ? (d18[openIdx].startSeconds ?? cum[openIdx - 1]) : null;
+    const n = vs.length + 1;                       // the scene being marked
+    const openStart = openStartOf(vs, marks);
+    const finished = isClosed(group.id) || openStart === null || (d18.length ? vs.length >= d18.length : false);
+    const isLastByCount = d18.length && n === d18.length;
+    // Data18's boundary after scene n is where it says scene n+1 starts; its
+    // "end" of scene n is a few seconds earlier (titles, transitions).
+    const next18 = d18.length && n < d18.length ? d18[n] : null;
+    const cur18 = d18.length ? d18[n - 1] : null;
+    const jumpTo = next18?.startSeconds ?? null;
 
-    const d18Rows = d18.map((x, i) => {
+    const d18Rows = d18.map(x => {
       const v = vs.find(y => y.index === x.sceneIndex);
       const state = v ? (isDone(v) ? `<span class="sw-ok">✓ complete</span>` : `<span class="sw-todo">created</span>`) : `<span class="sw-muted">not created</span>`;
       return `<tr><td>${x.sceneIndex}</td><td title="${esc(x.lengthText)}">${x.startSeconds != null ? `${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : esc(x.lengthText || fmt(x.lengthSeconds))}</td><td>${esc(x.performers.join(", "))}</td><td>${state}</td></tr>`;
@@ -364,11 +386,17 @@
         <span class="sw-vs-idx">${isDone(v) ? "✓" : "○"} <a href="/scenes/${v.id}" target="_blank" rel="noopener" title="Open this virtual scene in a new tab">Scene ${v.index} ↗</a></span>
         <span class="sw-vs-time">${fmt(v.start)} – ${v.end != null ? fmt(v.end) : fmt(fileDur)}</span>
         <span class="sw-vs-title" title="${esc(v.title)}">${esc(v.title)}</span>
-        <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-seek" data-t="${v.start}" type="button">▶</button>
+        <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-cover" data-id="${v.id}" type="button" title="Set this scene's cover from the player's current frame">📷</button>
+        <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-seek" data-t="${v.start}" type="button" title="Play from this scene's start">▶</button>
         <button class="swp-btn ${isDone(v) ? "swp-btn-secondary" : "swp-btn-primary"} swp-btn-xs sw-vs-go" data-id="${v.id}" type="button">${isDone(v) ? "Review" : "Process"}</button>
-      </div>`).join("");
+      </div>`).join("") + (!finished ? `
+      <div class="sw-vs-row sw-vs-open">
+        <span class="sw-vs-idx">… Scene ${n}</span>
+        <span class="sw-vs-time">${fmt(openStart)} – ?</span>
+        <span class="sw-vs-title sw-muted">being marked, not created yet</span>
+      </div>` : "");
 
-    const allDone = vs.length && done === vs.length && (finished || !d18.length);
+    const allDone = vs.length && done === vs.length && finished;
     h.content().innerHTML = `
       <div class="sw-overview">
         <div class="sw-h">${esc(group.name)} <span class="sw-muted">· file ${fmt(fileDur)}</span></div>
@@ -384,17 +412,23 @@
 
         ${!finished ? `
         <div class="sw-create">
-          <div class="sw-sub">Create virtual scenes${d18.length ? ` (${vs.length} of ${d18.length} created)` : ""}</div>
-          <p class="swp-hint">Scrub to where scene ${openIdx} ends and scene ${openIdx + 1} starts, then mark it.${d18.length ? ` The last scene runs to the end of the file, so ${d18.length} scenes need ${d18.length - 1} marks.` : ""} Player: <b id="sw-now">${fmt(playerTime())}</b></p>
-          <div class="sw-create-btns">
-            ${expectedEnd != null ? `<button class="swp-btn swp-btn-secondary" id="sw-jump" type="button" title="Where Data18 says scene ${openIdx + 1} starts">Jump to Data18's boundary (${fmt(expectedEnd)})</button>` : ""}
-            <button class="swp-btn swp-btn-primary" id="sw-mark" type="button">Mark end of scene ${openIdx}</button>
-            <button class="swp-btn swp-btn-secondary" id="sw-last" type="button">🏁 This is the last scene</button>
-          </div>
+          <div class="sw-sub">Scene ${n}${d18.length ? ` of ${d18.length}` : ""} starts at ${fmt(openStart)}</div>
+          ${isLastByCount ? `
+            <p class="swp-hint">This is the last scene: it runs from ${fmt(openStart)} to the end of the file (${fmt(fileDur)}).</p>
+            <div class="sw-create-btns">
+              <button class="swp-btn swp-btn-primary" id="sw-last" type="button">Create Scene ${n} (${fmt(openStart)} – end)</button>
+            </div>` : `
+            <p class="swp-hint">Scrub to where scene ${n} ends, then click <b>Mark end of scene ${n}</b>. That creates Scene ${n} and starts Scene ${n + 1} at that time.${cur18?.endSeconds != null && next18 ? ` Data18 says scene ${n} ends at ${fmt(cur18.endSeconds)} and scene ${n + 1} starts at ${fmt(next18.startSeconds)}.` : ""}</p>
+            <p class="swp-hint">Player: <b id="sw-now">${fmt(playerTime())}</b></p>
+            <div class="sw-create-btns">
+              ${jumpTo != null ? `<button class="swp-btn swp-btn-secondary" id="sw-jump" type="button">Jump to scene ${n + 1}'s start (${fmt(jumpTo)})</button>` : ""}
+              <button class="swp-btn swp-btn-primary" id="sw-mark" type="button">Mark end of scene ${n}</button>
+              <button class="swp-btn swp-btn-secondary" id="sw-last" type="button" title="Scene ${n} runs to the end of the file">🏁 Scene ${n} is the last scene</button>
+            </div>`}
         </div>` : ""}
 
         <div class="sw-sub">Virtual scenes · ${done} of ${vs.length} complete
-          ${vs.length ? `<button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-undo" type="button" title="Deletes the newest virtual scene and its marker">Undo last</button>` : ""}</div>
+          ${vs.length || marks.length ? `<button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-undo" type="button" title="Removes the newest virtual scene and the mark after it">Undo last</button>` : ""}</div>
         <div class="sw-vs">${vsRows || `<p class="sw-muted">None yet.</p>`}</div>
       </div>`;
 
@@ -409,12 +443,61 @@
       try { await groupMovie(group, true); } catch (e) { h.setError(e.message); }
       renderOverview();
     });
-    document.getElementById("sw-jump")?.addEventListener("click", () => seek(expectedEnd));
-    document.getElementById("sw-mark")?.addEventListener("click", () => markEnd(original, group, vs, false));
-    document.getElementById("sw-last")?.addEventListener("click", () => markEnd(original, group, vs, true));
-    document.getElementById("sw-undo")?.addEventListener("click", () => undoLast(original, vs));
+    document.getElementById("sw-jump")?.addEventListener("click", () => seek(jumpTo));
+    document.getElementById("sw-mark")?.addEventListener("click", () => markEnd(original, group, vs, marks, openStart));
+    document.getElementById("sw-last")?.addEventListener("click", () => createLast(original, group, vs, marks, openStart));
+    document.getElementById("sw-undo")?.addEventListener("click", () => undoLast(original, vs, marks, group));
     h.content().querySelectorAll(".sw-vs-seek").forEach(b => b.onclick = () => seek(+b.dataset.t));
     h.content().querySelectorAll(".sw-vs-go").forEach(b => b.onclick = () => processVirtual(b.dataset.id));
+    h.content().querySelectorAll(".sw-vs-cover").forEach(b => b.onclick = async () => {
+      try { await setCoverFromFrame(b.dataset.id); h.setStatus("Cover set from the player."); setTimeout(() => h.setStatus(""), 1500); }
+      catch (e) { h.setError(e.message); }
+    });
+  }
+
+  // ── Covers: a frame from the player, and marker thumbnails ─────────────────
+
+  function videoEl() { return document.querySelector("video.vjs-tech, video"); }
+
+  function frameDataUrl() {
+    const v = videoEl();
+    if (!v || !v.videoWidth) throw new Error("Start the player first, so there is a frame to use.");
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9);
+  }
+
+  async function setCover(sceneId, dataUrl) {
+    await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`, { i: { id: sceneId, cover_image: dataUrl } });
+  }
+
+  const setCoverFromFrame = async sceneId => setCover(sceneId, frameDataUrl());
+
+  // The frame at `sec`, then back to where the player was.
+  async function frameAt(sec) {
+    const v = videoEl();
+    if (!v || !v.videoWidth) return null;
+    const back = v.currentTime, paused = v.paused;
+    const seekTo = t => new Promise(res => {
+      const on = () => { v.removeEventListener("seeked", on); res(); };
+      v.addEventListener("seeked", on); v.currentTime = t; setTimeout(on, 4000);
+    });
+    try {
+      v.pause();
+      await seekTo(Math.max(0, sec));
+      await new Promise(r => setTimeout(r, 150));
+      return frameDataUrl();
+    } catch (_) { return null; }
+    finally { await seekTo(back); if (!paused) v.play().catch(() => {}); }
+  }
+
+  // Stash's own marker thumbnails (its Generate task, just these markers).
+  function generateMarkerThumbs(markerIds) {
+    const ids = markerIds.filter(Boolean);
+    if (!ids.length) return;
+    gql(`mutation($i: GenerateMetadataInput!) { metadataGenerate(input: $i) }`,
+      { i: { markers: true, markerScreenshots: true, markerImagePreviews: false, markerIDs: ids } }).catch(() => {});
   }
 
   async function virtualTagId() {
@@ -423,10 +506,17 @@
     return (await gql(`mutation { tagCreate(input: { name: "zzz-virtual" }) { id } }`)).tagCreate.id;
   }
 
-  // Same records Marker Scenes' "Mark end of scene" makes.
-  async function createVirtual(original, group, index, start, tagId, tpl = DEFAULT_TEMPLATE) {
-    await gql(`mutation($i: SceneMarkerCreateInput!) { sceneMarkerCreate(input: $i) { id } }`,
-      { i: { scene_id: original.id, title: `Scene ${index}`, seconds: start, primary_tag_id: tagId } });
+  async function createMarker(original, index, seconds, tagId) {
+    const r = await gql(`mutation($i: SceneMarkerCreateInput!) { sceneMarkerCreate(input: $i) { id } }`,
+      { i: { scene_id: original.id, title: `Scene ${index}`, seconds, primary_tag_id: tagId } });
+    return r.sceneMarkerCreate.id;
+  }
+
+  // A virtual scene starting at `start` (Marker Scenes' format), with its
+  // start marker (reused if already marked) and a cover from that frame.
+  async function createVirtual(original, group, index, start, tagId, tpl, marks) {
+    let markerId = marks.find(m => m.seconds === start)?.id;
+    if (!markerId) markerId = await createMarker(original, index, start, tagId);
     const input = {
       title: virtualTitle(tpl, group.name, index),
       urls: [`${location.origin}/scenes/${original.id}?t=${start}`],
@@ -434,30 +524,48 @@
       groups: [{ group_id: group.id, scene_index: index }],
     };
     if (original.studio) input.studio_id = original.studio.id;
-    await gql(`mutation($i: SceneCreateInput!) { sceneCreate(input: $i) { id } }`, { i: input });
+    const cover = await frameAt(start);
+    if (cover) input.cover_image = cover;
+    const created = (await gql(`mutation($i: SceneCreateInput!) { sceneCreate(input: $i) { id } }`, { i: input })).sceneCreate;
     if (index === 1) {
       const others = (original.groups || []).filter(g => g.group.id !== group.id)
         .map(g => ({ group_id: g.group.id, scene_index: g.scene_index }));
       await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`,
         { i: { id: original.id, groups: [...others, { group_id: group.id, scene_index: 99 }] } });
     }
+    return { sceneId: created.id, markerId };
   }
 
-  // "Mark end of scene N" at time t: scene N ends and scene N+1 starts at t
-  // (scene 1, starting at 0, is created with the first mark). "This is the
-  // last scene" does the same and stops: the new scene runs to the end.
-  async function markEnd(original, group, vs, isLast) {
+  // "Mark end of scene N" at the player's time t: creates Scene N (from where
+  // it starts to t) and marks t as where Scene N+1 starts.
+  async function markEnd(original, group, vs, marks, openStart) {
     const h = H();
     const t = Math.floor(playerTime());
-    const openStart = vs.length ? vs[vs.length - 1].start : 0;
-    if (t <= openStart) { h.setError(`Move the player past ${fmt(openStart)}, where scene ${Math.max(vs.length, 1)} starts.`); return; }
-    h.setError(""); setBusy(true); h.setStatus("Creating virtual scene…");
+    const n = vs.length + 1;
+    if (t <= openStart) { h.setError(`Move the player past ${fmt(openStart)}, where scene ${n} starts.`); return; }
+    h.setError(""); setBusy(true); h.setStatus(`Creating Scene ${n}…`);
     try {
       const tagId = await virtualTagId();
       const tpl = (await readSettings()).virtualTitleTemplate;
-      if (!vs.length) await createVirtual(original, group, 1, 0, tagId, tpl);
-      await createVirtual(original, group, Math.max(vs.length, 1) + 1, t, tagId, tpl);
-      setClosed(group.id, isLast);
+      const made = await createVirtual(original, group, n, openStart, tagId, tpl, marks);
+      const nextMarker = await createMarker(original, n + 1, t, tagId);
+      generateMarkerThumbs([made.markerId, nextMarker]);
+      setClosed(group.id, false);
+    } catch (e) { h.setError(e.message); }
+    finally { setBusy(false); h.setStatus(""); renderOverview(); }
+  }
+
+  // The last scene: from where it starts to the end of the file.
+  async function createLast(original, group, vs, marks, openStart) {
+    const h = H();
+    const n = vs.length + 1;
+    h.setError(""); setBusy(true); h.setStatus(`Creating Scene ${n}…`);
+    try {
+      const tagId = await virtualTagId();
+      const tpl = (await readSettings()).virtualTitleTemplate;
+      const made = await createVirtual(original, group, n, openStart, tagId, tpl, marks);
+      generateMarkerThumbs([made.markerId]);
+      setClosed(group.id, true);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
   }
@@ -466,17 +574,17 @@
   const isClosed = gid => { try { return localStorage.getItem(closedKey(gid)) === "1"; } catch (_) { return false; } };
   const setClosed = (gid, on) => { try { on ? localStorage.setItem(closedKey(gid), "1") : localStorage.removeItem(closedKey(gid)); } catch (_) {} };
 
-  async function undoLast(original, vs) {
-    const v = vs[vs.length - 1];
-    if (!v) return;
+  // Undo the newest step: the mark after the last scene (if any) and that
+  // scene. The scene's own start mark stays, so marking resumes from it.
+  async function undoLast(original, vs, marks, group) {
     const h = H();
-    setBusy(true); h.setStatus(`Removing Scene ${v.index}…`);
-    setClosed(original.groups.find(g => g.scene_index === 99)?.group.id, false);
+    const v = vs[vs.length - 1];
+    const after = marks.filter(m => m.seconds > (v ? v.start : -1));
+    setBusy(true); h.setStatus("Undoing…");
     try {
-      const d = await gql(`query($id: ID!) { findScene(id: $id) { scene_markers { id seconds primary_tag { name } } } }`, { id: original.id });
-      const marker = d.findScene.scene_markers.find(m => m.primary_tag?.name === "zzz-virtual" && Math.floor(m.seconds) === v.start);
-      if (marker) await gql(`mutation($id: ID!) { sceneMarkerDestroy(id: $id) }`, { id: marker.id });
-      await gql(`mutation($id: ID!) { sceneDestroy(input: { id: $id }) }`, { id: v.id });
+      for (const m of after) await gql(`mutation($id: ID!) { sceneMarkerDestroy(id: $id) }`, { id: m.id });
+      if (v) await gql(`mutation($id: ID!) { sceneDestroy(input: { id: $id }) }`, { id: v.id });
+      setClosed(group.id, false);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
   }
@@ -630,6 +738,21 @@
     return scored[0] && scored[0].score >= 5 ? scored[0].r : null;
   }
 
+  // Search words to click into a query: studio, each performer and the title,
+  // from the reference pick (Data18 / store clip) and from the scene itself.
+  function searchPills() {
+    const ref = reference();
+    const out = [], seen = new Set();
+    const add = (k, v) => { v = String(v || "").replace(/\.{3}$|…$/, "").trim(); const key = v.toLowerCase(); if (v && !seen.has(key)) { seen.add(key); out.push({ k, v }); } };
+    if (ref) { add("Studio", ref.studioName); (ref.scraped.performers || []).forEach(p => add("Performer", p)); add("Title", ref.scraped.title); }
+    const q = work.query;
+    add("Studio", q.studio); (q.performers || []).forEach(p => add("Performer", p));
+    const stem = (q.filename || "").replace(/\.[^.]+$/, "");
+    stem.split(" - ").forEach((part, i) => add(i ? "Title (filename)" : "Filename", part));
+    if (!isVirtual(work.scene)) add("Title", q.title);
+    return out;
+  }
+
   function recordCard(sourceId, r, i) {
     const picked = work.picked[sourceId] === r;
     const sc = r.scraped;
@@ -661,6 +784,8 @@
       else body = res.map((r, i) => recordCard(src.id, r, i)).join("");
       if (res !== "loading") body = (work.notes[src.id] || []).map(n => `<p class="sw-note">${esc(n)}</p>`).join("") + body;
       const term = res && res !== "loading" && res[0]?.searchTerm;
+      const isRef = reference() && work.picked[src.id] === reference() && src.role !== "box";
+      const pills = src.role === "group" ? [] : searchPills();
       const searchRow = src.role === "group"
         ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="data18.com/scenes/… URL" />`
         : src.role === "store"
@@ -668,9 +793,10 @@
         : `<input class="sw-input" id="sw-q-${src.id}" placeholder="Search terms or ${esc(src.label)} scene URL" value="${esc(term || "")}" />`;
       return `
         <div class="sw-src">
-          <div class="sw-src-h">${esc(src.label)}
+          <div class="sw-src-h">${esc(src.label)}${isRef ? ` <span class="sw-badge sw-badge-src" title="The other sources search with what this one found">Source</span>` : ""}
             ${work.picked[src.id] ? `<button class="swp-btn swp-btn-secondary swp-btn-xs sw-unpick" data-src="${src.id}" type="button">Use none</button>` : ""}
           </div>
+          ${pills.length ? `<div class="sw-pills" data-src="${src.id}">${pills.map(p => `<button type="button" class="sw-pill" data-v="${esc(p.v)}" title="${esc(p.k)}">${esc(p.v)}</button>`).join("")}</div>` : ""}
           <div class="sw-src-search">${searchRow}<button class="swp-btn swp-btn-secondary swp-btn-xs sw-go" data-src="${src.id}" type="button">Search</button></div>
           ${body}
         </div>`;
@@ -682,7 +808,18 @@
         ${isDone(v) ? `<span class="sw-ok">✓ complete</span>` : ""}</div>
       <p class="swp-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
       ${blocks}`;
-    h.setFooter(`<button id="sw-continue" class="swp-btn swp-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
+    h.setFooter(`<button id="sw-skip-complete" class="swp-btn swp-btn-secondary" title="Mark this scene done without changing it">Complete without changes</button>
+      <button id="sw-continue" class="swp-btn swp-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
+    document.getElementById("sw-skip-complete").onclick = () => completeScene(work.sceneId);
+    // Pills add (or remove) their words in that source's search box.
+    h.content().querySelectorAll(".sw-pills").forEach(box => box.querySelectorAll(".sw-pill").forEach(pill => pill.onclick = () => {
+      const inp = document.getElementById(`sw-q-${box.dataset.src}`);
+      if (/^https?:/i.test(inp.value.trim())) inp.value = "";
+      const v = pill.dataset.v, cur = inp.value.trim();
+      inp.value = cur.includes(v) ? cur.replace(v, "").replace(/\s+/g, " ").trim() : `${cur} ${v}`.trim();
+      pill.classList.toggle("sw-pill-on", inp.value.includes(v));
+      inp.focus();
+    }));
     h.bindThumbs();
 
     h.content().querySelectorAll(".sw-card").forEach(c => c.onclick = e => {
@@ -803,7 +940,9 @@
     document.getElementById("sw-dupe-go").onclick = () => openApply(sceneId, record, saved);
   }
 
+  let lastApply = null;
   async function openApply(sceneId, record, saved) {
+    lastApply = { sceneId, record, saved };
     const scene = saved?.sceneId === sceneId ? saved.scene : await loadScene(sceneId);
     const settings = await readSettings().catch(() => ({}));
     await SS().applyRecord(sceneId, record, {
@@ -829,16 +968,36 @@
     } catch (e) { h.setError(e.message); }
   }
 
-  // After Apply: the scene is saved; Complete Scene moves on.
-  function renderApplied(sceneId) {
+  // After Apply: what the scene has now, then Complete Scene (or back).
+  async function renderApplied(sceneId) {
     const h = H();
     h.steps(null); h.setStatus(""); h.setError("");
+    let sc = null;
+    try {
+      sc = (await gql(`query($id: ID!) { findScene(id: $id) { title date details organized urls
+        studio { name } performers { name } tags { name } stash_ids { endpoint stash_id } paths { screenshot } } }`, { id: sceneId })).findScene;
+    } catch (_) { /* summary is optional */ }
+    const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "";
     h.content().innerHTML = `
       <div class="swp-success">✓ Saved to the scene.</div>
-      <p class="swp-hint">Check the scene, then click <b>Complete Scene</b> to mark it done and go to the next one. You can also go back and apply more.</p>`;
-    h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">← Back to sources</button>
-      <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene</button>`);
-    document.getElementById("sw-again").onclick = () => (work && work.sceneId === sceneId ? drawSources() : renderSources(sceneId));
+      ${sc ? `<div class="sw-summary">
+        ${sc.paths?.screenshot ? `<img class="sw-summary-cover" src="${esc(sc.paths.screenshot)}&t=${Date.now()}" alt="">` : ""}
+        <table class="sw-table sw-summary-table">
+          ${row("Title", esc(sc.title))}${row("Date", esc(sc.date))}${row("Studio", esc(sc.studio?.name))}
+          ${row("Performers", esc(sc.performers.map(p => p.name).join(", ")))}
+          ${row("Tags", esc(sc.tags.map(t => t.name).join(", ")))}
+          ${row("URLs", sc.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`).join("<br>"))}
+          ${row("Stash IDs", sc.stash_ids.map(x => `${esc(x.endpoint.replace(/^https?:\/\//, "").replace(/\/graphql$/, ""))}: ${esc(x.stash_id)}`).join("<br>"))}
+          ${row("Organized", sc.organized ? "Yes" : "")}
+          ${row("Description", esc((sc.details || "").slice(0, 300)) + ((sc.details || "").length > 300 ? "…" : ""))}
+        </table></div>` : ""}
+      <p class="swp-hint">Looks right? <b>Complete Scene</b> marks it done and moves on. <b>Back to tagging</b> reopens the apply screen.</p>`;
+    h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">← Back to tagging</button>
+      <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene →</button>`);
+    document.getElementById("sw-again").onclick = () => {
+      if (lastApply?.sceneId === sceneId) openApply(lastApply.sceneId, lastApply.record, lastApply.saved);
+      else renderSources(sceneId);
+    };
     document.getElementById("sw-complete2").onclick = () => completeScene(sceneId);
   }
 
@@ -856,6 +1015,9 @@
     const s = readSession();
     if (s?.mode === "group") {
       const vs = await virtualScenes(s.groupId);
+      // Refresh Stash's thumbnail for this scene's marker on the original.
+      const v = vs.find(x => x.id === sceneId);
+      if (v) boundaryMarks(s.originalId).then(ms => generateMarkerThumbs([ms.find(m => m.seconds === v.start)?.id])).catch(() => {});
       const next = vs.find(v => !isDone(v) && v.index > (vs.find(x => x.id === sceneId)?.index ?? 0)) || vs.find(v => !isDone(v));
       if (next) processVirtual(next.id);
       else openPanel(s.originalId, renderOverview); // overview shows "all complete"

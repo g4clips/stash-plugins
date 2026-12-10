@@ -711,7 +711,8 @@
       ["title",   "Title",              current.title || currentBasename, scraped.title],
       ["date",    "Date",               current.date,                scraped.date],
       ["studio",  "Studio",             current.studio?.name,        studioIncomingHtml],
-      ["urls",    "URLs (will merge)",  (current.urls || []).join(", "), contentUrl],
+      ["urls",    "URLs (will merge)",  (current.urls || []).join(", "),
+        [...new Set([contentUrl, ...(scraped.urls || [])].filter(Boolean))].filter(u => !(current.urls || []).includes(u)).join(", ")],
     ].filter(([, , , inc]) => inc);
 
     const scalarRowsHtml = scalarFields.map(([field, label, cur, inc]) => `

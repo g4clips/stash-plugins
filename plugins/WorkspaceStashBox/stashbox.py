@@ -30,7 +30,7 @@ class StashBoxSource:
         # Searched when a scene opens: StashDB fully; the others by fingerprint
         # only (cheap and exact), with their Search button for text search.
         self.AUTO = True
-        self.PRIMARY = self.ID == "stashdb"
+        self.PRIMARY = self.ID in ("stashdb", "tpdb")  # public databases: full search
 
     def available(self, ctx):
         return bool(self.box.get("endpoint"))

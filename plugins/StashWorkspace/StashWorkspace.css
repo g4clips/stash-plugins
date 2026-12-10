@@ -39,3 +39,16 @@
 .sw-settings .sw-field { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .5rem; }
 .sw-settings .swp-item-label { display: flex; gap: .4rem; margin: .25rem 0; }
 .sw-src-plugin { font-size: .85rem; margin: .15rem 0; }
+.sw-pills { display: flex; flex-wrap: wrap; gap: .25rem; margin: .1rem 0 .35rem; }
+.sw-pill { font-size: .75rem; border-radius: 999px; padding: .05rem .5rem; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.05); color: inherit; cursor: pointer; }
+.sw-pill:hover { background: rgba(255,255,255,.12); }
+.sw-pill-on { background: rgba(76,155,232,.3); border-color: #4c9be8; }
+.sw-badge-src { background: rgba(76,155,232,.25); color: #8fc3f5; }
+.sw-vs-open { opacity: .7; font-style: italic; }
+.sw-vs-row { grid-template-columns: 6.5rem 9.5rem 1fr auto auto auto; }
+.sw-summary { display: flex; gap: .6rem; align-items: flex-start; margin: .5rem 0; }
+.sw-summary-cover { width: 160px; border-radius: 4px; flex-shrink: 0; }
+.sw-summary-table th { width: 6rem; vertical-align: top; opacity: .7; font-weight: 600; }
+.sw-summary-table td { word-break: break-word; }
+#swp-wsbar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+#swp-wsbar #swp-footer { flex-basis: 100%; display: flex; justify-content: flex-end; gap: .35rem; }

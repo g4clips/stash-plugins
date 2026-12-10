@@ -49,7 +49,7 @@
 /* Summary after Apply: cover on top, centred; details below, larger. */
 .sw-summary { display: flex; flex-direction: column; align-items: center; gap: .7rem; margin: .6rem 0; }
 .sw-summary-cover { width: 100%; max-width: 420px; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-.sw-summary-table { font-size: .95rem; width: 100%; }
+.sw-summary-table { font-size: 1.1rem; width: 100%; }
 .sw-summary-table th { width: 6.5rem; vertical-align: top; opacity: .7; font-weight: 600; padding-top: .3rem; }
 .sw-summary-table td { word-break: break-word; padding-top: .3rem; }
 .sw-summary-list { margin: 0; padding-left: 1.1rem; }

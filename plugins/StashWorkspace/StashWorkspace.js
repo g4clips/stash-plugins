@@ -1069,6 +1069,11 @@
       else renderSources(sceneId);
     };
     document.getElementById("sw-complete2").onclick = () => completeScene(sceneId);
+    // Start at the top (the panel keeps the apply screen's scroll position);
+    // again once the cover has loaded and changed the height.
+    const toTop = () => { for (let el = h.content(); el; el = el.parentElement) if (el.scrollTop) el.scrollTop = 0; };
+    toTop();
+    document.querySelector(".sw-summary-cover")?.addEventListener("load", toTop, { once: true });
   }
 
   async function completeScene(sceneId) {

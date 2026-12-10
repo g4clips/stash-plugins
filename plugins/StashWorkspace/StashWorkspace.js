@@ -366,6 +366,11 @@
     const d18 = movie?.scenes || [];
     const done = vs.filter(isDone).length;
     const n = vs.length + 1;                       // the scene being marked
+    // A scene ends at the next virtual scene or the next mark, whichever is first.
+    vs.forEach(v => {
+      const nextMark = marks.find(m => m.seconds > v.start)?.seconds;
+      if (nextMark != null && (v.end == null || nextMark < v.end)) v.end = nextMark;
+    });
     const openStart = openStartOf(vs, marks);
     const finished = isClosed(group.id) || openStart === null || (d18.length ? vs.length >= d18.length : false);
     const isLastByCount = d18.length && n === d18.length;
@@ -492,12 +497,33 @@
     finally { await seekTo(back); if (!paused) v.play().catch(() => {}); }
   }
 
-  // Stash's own marker thumbnails (its Generate task, just these markers).
-  function generateMarkerThumbs(markerIds) {
-    const ids = markerIds.filter(Boolean);
-    if (!ids.length) return;
-    gql(`mutation($i: GenerateMetadataInput!) { metadataGenerate(input: $i) }`,
-      { i: { markers: true, markerScreenshots: true, markerImagePreviews: false, markerIDs: ids } }).catch(() => {});
+  // Stash's own marker thumbnails: its Generate task for the original's
+  // markers (by scene; generating by marker id alone does nothing). Missing
+  // thumbnails are made, existing ones kept. Resolves when the job is done.
+  async function generateMarkerThumbs(originalId) {
+    try {
+      const r = await gql(`mutation($i: GenerateMetadataInput!) { metadataGenerate(input: $i) }`,
+        { i: { markers: true, markerScreenshots: true, markerImagePreviews: false, sceneIDs: [originalId] } });
+      for (let i = 0; i < 90; i++) {
+        await new Promise(res => setTimeout(res, 1000));
+        const j = (await gql(`query($i: FindJobInput!) { findJob(input: $i) { status } }`, { i: { id: r.metadataGenerate } })).findJob;
+        if (!j || j.status === "FINISHED" || j.status === "FAILED" || j.status === "CANCELLED") return;
+      }
+    } catch (_) { /* thumbnails are a nicety */ }
+  }
+
+  // A virtual scene's cover from its marker's thumbnail (used when the
+  // player has no frame to give, e.g. the video isn't loaded).
+  async function coverFromMarker(originalId, sceneId, start) {
+    await generateMarkerThumbs(originalId);
+    const d = await gql(`query($id: ID!) { findScene(id: $id) { scene_markers { seconds screenshot } } }`, { id: originalId });
+    const m = d.findScene.scene_markers.find(x => Math.floor(x.seconds) === start);
+    if (!m?.screenshot) return;
+    const resp = await fetch(`${m.screenshot}${m.screenshot.includes("?") ? "&" : "?"}t=${Date.now()}`);
+    if (!resp.ok || !(resp.headers.get("content-type") || "").includes("jpeg")) return; // still the placeholder
+    const blob = await resp.blob();
+    const dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+    await setCover(sceneId, dataUrl);
   }
 
   async function virtualTagId() {
@@ -527,6 +553,7 @@
     const cover = await frameAt(start);
     if (cover) input.cover_image = cover;
     const created = (await gql(`mutation($i: SceneCreateInput!) { sceneCreate(input: $i) { id } }`, { i: input })).sceneCreate;
+    if (!cover) coverFromMarker(original.id, created.id, start).catch(() => {});
     if (index === 1) {
       const others = (original.groups || []).filter(g => g.group.id !== group.id)
         .map(g => ({ group_id: g.group.id, scene_index: g.scene_index }));
@@ -547,9 +574,9 @@
     try {
       const tagId = await virtualTagId();
       const tpl = (await readSettings()).virtualTitleTemplate;
-      const made = await createVirtual(original, group, n, openStart, tagId, tpl, marks);
-      const nextMarker = await createMarker(original, n + 1, t, tagId);
-      generateMarkerThumbs([made.markerId, nextMarker]);
+      await createVirtual(original, group, n, openStart, tagId, tpl, marks);
+      await createMarker(original, n + 1, t, tagId);
+      generateMarkerThumbs(original.id);
       setClosed(group.id, false);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
@@ -563,8 +590,7 @@
     try {
       const tagId = await virtualTagId();
       const tpl = (await readSettings()).virtualTitleTemplate;
-      const made = await createVirtual(original, group, n, openStart, tagId, tpl, marks);
-      generateMarkerThumbs([made.markerId]);
+      await createVirtual(original, group, n, openStart, tagId, tpl, marks);
       setClosed(group.id, true);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
@@ -1017,7 +1043,7 @@
       const vs = await virtualScenes(s.groupId);
       // Refresh Stash's thumbnail for this scene's marker on the original.
       const v = vs.find(x => x.id === sceneId);
-      if (v) boundaryMarks(s.originalId).then(ms => generateMarkerThumbs([ms.find(m => m.seconds === v.start)?.id])).catch(() => {});
+      if (v) generateMarkerThumbs(s.originalId);
       const next = vs.find(v => !isDone(v) && v.index > (vs.find(x => x.id === sceneId)?.index ?? 0)) || vs.find(v => !isDone(v));
       if (next) processVirtual(next.id);
       else openPanel(s.originalId, renderOverview); // overview shows "all complete"

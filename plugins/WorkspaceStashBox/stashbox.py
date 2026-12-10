@@ -71,6 +71,14 @@ class StashBoxSource:
         return term or (query.get("title") or "")
 
     def search(self, ctx, query):
+        try:
+            return self._search(ctx, query)
+        except (requests.ConnectionError, requests.Timeout):
+            # A stash-box that's offline (or gone) shouldn't be an error on
+            # every scene; remove it under Settings -> Metadata Providers.
+            return {"records": [], "notes": [f"Can't reach {self.LABEL} ({self.box.get('endpoint')}) right now."]}
+
+    def _search(self, ctx, query):
         if query.get("remote_id"):
             d = self.gql(f"query($id: ID!) {{ findScene(id: $id) {{ {SCENE_FIELDS} }} }}", {"id": query["remote_id"]})
             return [self.to_record(d["findScene"])] if d.get("findScene") else []

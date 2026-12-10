@@ -621,6 +621,15 @@
     const s = readSession();
     writeSession({ ...s, targetId: id });
     openPanel(id, () => renderSources(id));
+    // Put the player at this scene's start, so it's ready while you pick
+    // sources and tag (the source scene itself starts at 0).
+    if (s?.mode === "group") {
+      if (id === s.originalId) seek(0);
+      else loadScene(id).then(v => {
+        const m = (v?.urls || []).find(u => VIRTUAL_URL.test(u))?.match(VIRTUAL_URL);
+        if (m) seek(+m[2]);
+      }).catch(() => {});
+    }
   }
 
   let sourcesList = null;
@@ -769,14 +778,46 @@
   function searchPills() {
     const ref = reference();
     const out = [], seen = new Set();
-    const add = (k, v) => { v = String(v || "").replace(/\.{3}$|…$/, "").trim(); const key = v.toLowerCase(); if (v && !seen.has(key)) { seen.add(key); out.push({ k, v }); } };
-    if (ref) { add("Studio", ref.studioName); (ref.scraped.performers || []).forEach(p => add("Performer", p)); add("Title", ref.scraped.title); }
+    // kind: studio | title | female | male | performer (gender unknown) | filename
+    const add = (kind, k, v) => { v = String(v || "").replace(/\.{3}$|…$/, "").trim(); const key = v.toLowerCase(); if (v && !seen.has(key)) { seen.add(key); out.push({ kind, k, v }); } };
+    const perf = name => {
+      const g = (work.genders || {})[name.toLowerCase()];
+      const kind = g === "FEMALE" ? "female" : g === "MALE" ? "male" : "performer";
+      add(kind, kind === "female" ? "Performer (female)" : kind === "male" ? "Performer (male)" : "Performer", name);
+    };
+    if (ref) { add("studio", "Studio", ref.studioName); (ref.scraped.performers || []).forEach(perf); add("title", "Title", ref.scraped.title); }
     const q = work.query;
-    add("Studio", q.studio); (q.performers || []).forEach(p => add("Performer", p));
+    add("studio", "Studio", q.studio); (q.performers || []).forEach(perf);
     const stem = (q.filename || "").replace(/\.[^.]+$/, "");
-    stem.split(" - ").forEach((part, i) => add(i ? "Title (filename)" : "Filename", part));
-    if (!isVirtual(work.scene)) add("Title", q.title);
+    stem.split(" - ").forEach((part, i) => add(i ? "title" : "filename", i ? "Title (filename)" : "Filename", part));
+    if (!isVirtual(work.scene)) add("title", "Title", q.title);
     return out;
+  }
+
+  // Performer genders for the pill colours: from any stash-box result, then
+  // your Stash (name or alias). Redraws once when something new is learned.
+  async function learnGenders() {
+    if (!work) return;
+    const mine = work;
+    mine.genders = mine.genders || {};
+    let changed = false;
+    for (const list of Object.values(mine.results)) {
+      if (!Array.isArray(list)) continue;
+      for (const r of list) for (const [n, g] of Object.entries(r.scraped.performerGenders || {})) {
+        if (g && !mine.genders[n.toLowerCase()]) { mine.genders[n.toLowerCase()] = g; changed = true; }
+      }
+    }
+    const names = new Set();
+    const ref = reference();
+    (ref?.scraped.performers || []).concat(mine.query.performers || []).forEach(n => { if (n && !(n.toLowerCase() in mine.genders)) names.add(n); });
+    for (const n of names) {
+      try {
+        const d = await gql(`query($n: String!) { findPerformers(performer_filter: { OR: { aliases: { value: $n, modifier: EQUALS } }, name: { value: $n, modifier: EQUALS } }, filter: { per_page: 1 }) { performers { gender } } }`, { n });
+        mine.genders[n.toLowerCase()] = d.findPerformers.performers[0]?.gender || null;
+        if (mine.genders[n.toLowerCase()]) changed = true;
+      } catch (_) { mine.genders[n.toLowerCase()] = null; }
+    }
+    if (changed && work === mine && !document.getElementById("swp-apply")) drawSources();
   }
 
   function recordCard(sourceId, r, i) {
@@ -822,7 +863,7 @@
           <div class="sw-src-h">${esc(src.label)}${isRef ? ` <span class="sw-badge sw-badge-src" title="The other sources search with what this one found">Source</span>` : ""}
             ${work.picked[src.id] ? `<button class="swp-btn swp-btn-secondary swp-btn-xs sw-unpick" data-src="${src.id}" type="button">Use none</button>` : ""}
           </div>
-          ${pills.length ? `<div class="sw-pills" data-src="${src.id}">${pills.map(p => `<button type="button" class="sw-pill" data-v="${esc(p.v)}" title="${esc(p.k)}">${esc(p.v)}</button>`).join("")}</div>` : ""}
+          ${pills.length ? `<div class="sw-pills" data-src="${src.id}">${pills.map(p => `<button type="button" class="sw-pill sw-pill-${p.kind}" data-v="${esc(p.v)}" title="${esc(p.k)}">${esc(p.v)}</button>`).join("")}</div>` : ""}
           <div class="sw-src-search">${searchRow}<button class="swp-btn swp-btn-secondary swp-btn-xs sw-go" data-src="${src.id}" type="button">Search</button></div>
           ${body}
         </div>`;
@@ -834,6 +875,7 @@
         ${isDone(v) ? `<span class="sw-ok">✓ complete</span>` : ""}</div>
       <p class="swp-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
       ${blocks}`;
+    if (!work.gendersPending) { work.gendersPending = true; learnGenders().finally(() => { if (work) work.gendersPending = false; }); }
     h.setFooter(`<button id="sw-skip-complete" class="swp-btn swp-btn-secondary" title="Mark this scene done without changing it">Complete without changes</button>
       <button id="sw-continue" class="swp-btn swp-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
     document.getElementById("sw-skip-complete").onclick = () => completeScene(work.sceneId);
@@ -1004,16 +1046,18 @@
         studio { name } performers { name } tags { name } stash_ids { endpoint stash_id } paths { screenshot } } }`, { id: sceneId })).findScene;
     } catch (_) { /* summary is optional */ }
     const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "";
+    // One item as text; two or more as a bulleted list.
+    const list = items => items.length > 1 ? `<ul class="sw-summary-list">${items.map(x => `<li>${x}</li>`).join("")}</ul>` : (items[0] || "");
     h.content().innerHTML = `
       <div class="swp-success">✓ Saved to the scene.</div>
       ${sc ? `<div class="sw-summary">
         ${sc.paths?.screenshot ? `<img class="sw-summary-cover" src="${esc(sc.paths.screenshot)}&t=${Date.now()}" alt="">` : ""}
         <table class="sw-table sw-summary-table">
           ${row("Title", esc(sc.title))}${row("Date", esc(sc.date))}${row("Studio", esc(sc.studio?.name))}
-          ${row("Performers", esc(sc.performers.map(p => p.name).join(", ")))}
-          ${row("Tags", esc(sc.tags.map(t => t.name).join(", ")))}
-          ${row("URLs", sc.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`).join("<br>"))}
-          ${row("Stash IDs", sc.stash_ids.map(x => `${esc(x.endpoint.replace(/^https?:\/\//, "").replace(/\/graphql$/, ""))}: ${esc(x.stash_id)}`).join("<br>"))}
+          ${row("Performers", list(sc.performers.map(p => esc(p.name))))}
+          ${row("Tags", list(sc.tags.map(t => esc(t.name))))}
+          ${row("URLs", list(sc.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`)))}
+          ${row("Stash IDs", list(sc.stash_ids.map(x => `${esc(x.endpoint.replace(/^https?:\/\//, "").replace(/\/graphql$/, ""))}: ${esc(x.stash_id)}`)))}
           ${row("Organized", sc.organized ? "Yes" : "")}
           ${row("Description", esc((sc.details || "").slice(0, 300)) + ((sc.details || "").length > 300 ? "…" : ""))}
         </table></div>` : ""}

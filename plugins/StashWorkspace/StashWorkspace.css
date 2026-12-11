@@ -64,3 +64,5 @@
 .sw-pill-performer{ border-color: #e8b85c; background: rgba(232,184,92,.15); color: #f3d9a4; }
 .sw-pill-filename { border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.05); color: #ccc; }
 .sw-pill.sw-pill-on { box-shadow: inset 0 0 0 2px currentColor; font-weight: 600; }
+.sw-movie-offer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .4rem .55rem; margin: .2rem 0 .6rem;
+  border: 1px dashed rgba(240,195,109,.5); border-radius: 6px; background: rgba(240,195,109,.07); font-size: .85rem; }

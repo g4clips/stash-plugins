@@ -230,13 +230,19 @@
 
   // ── Scene-page entry ───────────────────────────────────────────────────────
 
+  // Group mode on this scene: it is the group's full movie (the source of
+  // its virtual scenes). Data18 isn't needed; without it you mark by hand.
+  function startGroup(sceneId, groupId) {
+    writeSession({ mode: "group", originalId: sceneId, groupId, targetId: null });
+    openFor = sceneId;
+    openPanel(sceneId, renderOverview);
+  }
+
   async function startFromScene(sceneId) {
     const scene = await loadScene(sceneId);
     const group = groupOfOriginal(scene);
     if (group) {
-      writeSession({ mode: "group", originalId: sceneId, groupId: group.id, targetId: null });
-      openFor = sceneId;
-      openPanel(sceneId, renderOverview);
+      startGroup(sceneId, group.id);
     } else {
       writeSession({ mode: "scenes", ids: [sceneId], i: 0, back: null });
       openFor = sceneId;
@@ -773,6 +779,20 @@
     return scored[0] && scored[0].score >= 5 ? scored[0].r : null;
   }
 
+  // A scene with a file in a group that isn't set up as a movie yet (no
+  // Data18 movie URL, not at index 99): offer to make it the group's full
+  // movie and create virtual scenes from it.
+  function movieOffer(scene) {
+    if (readSession()?.mode === "group" || !(scene.files || []).length || isVirtual(scene)) return "";
+    const groups = (scene.groups || []).filter(g => g.scene_index !== 99 && !movieUrlOf(g.group));
+    if (!groups.length) return "";
+    return `<div class="sw-movie-offer">
+      <span>Is this a full movie?</span>
+      ${groups.map(g => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-make-movie" data-group="${g.group.id}">Create virtual scenes in “${esc(g.group.name)}”</button>`).join("")}
+      <span class="sw-muted">Add the group's data18.com/movies/ URL to get Data18's scene list and times; without it you mark the scenes by hand.</span>
+    </div>`;
+  }
+
   // Search words to click into a query: studio, each performer and the title,
   // from the reference pick (Data18 / store clip) and from the scene itself.
   function searchPills() {
@@ -873,12 +893,14 @@
     h.content().innerHTML = `
       <div class="sw-scene-h">${esc(v.title || `Scene ${v.id}`)}${gi ? ` <span class="sw-muted">· scene ${gi} of its group</span>` : ""}
         ${isDone(v) ? `<span class="sw-ok">✓ complete</span>` : ""}</div>
+      ${movieOffer(v)}
       <p class="swp-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
       ${blocks}`;
     if (!work.gendersPending) { work.gendersPending = true; learnGenders().finally(() => { if (work) work.gendersPending = false; }); }
     h.setFooter(`<button id="sw-skip-complete" class="swp-btn swp-btn-secondary" title="Mark this scene done without changing it">Complete without changes</button>
       <button id="sw-continue" class="swp-btn swp-btn-primary" ${ready ? "" : "disabled"}>Combine & review →</button>`);
     document.getElementById("sw-skip-complete").onclick = () => completeScene(work.sceneId);
+    h.content().querySelectorAll(".sw-make-movie").forEach(b => b.onclick = () => startGroup(work.sceneId, b.dataset.group));
     // Pills add (or remove) their words in that source's search box.
     h.content().querySelectorAll(".sw-pills").forEach(box => box.querySelectorAll(".sw-pill").forEach(pill => pill.onclick = () => {
       const inp = document.getElementById(`sw-q-${box.dataset.src}`);

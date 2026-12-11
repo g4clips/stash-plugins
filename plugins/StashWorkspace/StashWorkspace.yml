@@ -1,6 +1,6 @@
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (StashWorkspace - Data18, - Stash-box, - Store Sites).
-version: "0.8.2"
+version: "0.8.3"
 
 exec:
   - python

@@ -1151,7 +1151,8 @@
       skipMale: settings.skipMalePerformers,
       // zzz-upload starts ticked when nothing came from stashdb.org (other
       // stash-boxes don't count), so the scene can be submitted there later.
-      addZzzUploadTag: [...(record.stashIds || []), { endpoint: record.endpoint || "" }]
+      // The scene's own stash IDs count too (e.g. tagging by hand later).
+      addZzzUploadTag: [...(record.stashIds || []), { endpoint: record.endpoint || "" }, ...(scene?.stash_ids || [])]
         .some(x => (x.endpoint || "").includes("stashdb.org")) ? undefined : true, // undefined: your default
       onBack: () => { if (saved) { work = saved; drawSources(); } else renderSources(sceneId); },
     });

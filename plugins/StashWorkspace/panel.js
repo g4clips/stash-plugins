@@ -704,13 +704,13 @@
     const currentTag = currentIsGif ? "⚠ GIF — unusable" : (defaultCoverPick === "current" ? "Current ✓" : "Current");
     const incomingTag = incomingIsGif ? "⚠ GIF — will be skipped" : (defaultCoverPick === "scraped" ? "Incoming ✓" : "Incoming");
 
-    const imageRowHtml = (currentImageUrl || scrapedThumbnail) ? `
+    const imageRowHtml = (currentImageUrl || scrapedThumbnail || ws) ? `
       <div class="swp-compare-row">
-        <div class="swp-compare-label">Cover Image</div>
+        <div class="swp-compare-label" id="swp-cover-label">Cover Image</div>
         <div class="swp-compare-current">
           ${coverBoxHtml("current", currentImageUrl, currentUsable, currentTag, defaultCoverPick === "current")}
         </div>
-        <div class="swp-compare-incoming">
+        <div class="swp-compare-incoming" id="swp-cover-incoming">
           ${coverBoxHtml("scraped", scrapedThumbnail, incomingUsable, incomingTag, defaultCoverPick === "scraped")}
           ${noValidCover ? `<p class="swp-hint swp-warning" style="margin-top:.3rem">⚠ No valid cover available — GIFs can't be used as stash-box covers. Cover will be left unchanged.</p>` : ""}
         </div>
@@ -969,6 +969,10 @@
         row.appendChild(b);
       };
       const clipboard = '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/>';
+      // The player's current frame as the incoming cover (e.g. a virtual
+      // scene: the original is playing on this page).
+      icon("swp-cover-label", "Use the player's current frame as the cover",
+        '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7l2-3h4l2 3"/><circle cx="12" cy="13.5" r="3.5"/>', useFrameAsCover);
       icon("swp-studio-label", last.studio ? `Paste last studio: ${last.studio.name}` : "No studio applied yet", clipboard, () => {
         if (last.studio) setStudioRef(last.studio);
       });
@@ -980,6 +984,29 @@
       });
     }
 
+    function useFrameAsCover() {
+      const v = document.querySelector("video-js video.vjs-tech") || document.querySelector("video.vjs-tech");
+      if (!v || !v.videoWidth) { setError("Play the video first, then pause on the frame you want."); return; }
+      try {
+        const c = document.createElement("canvas");
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        scrapedThumbnail = c.toDataURL("image/jpeg", 0.92);
+      } catch (e) { setError(`Couldn't grab the frame: ${e.message}`); return; }
+      setError("");
+      const cell = document.getElementById("swp-cover-incoming");
+      cell.innerHTML = coverBoxHtml("scraped", scrapedThumbnail, true, `Frame ${fmtTime(v.currentTime)} ✓`, true);
+      bindThumbHovers();
+      document.querySelectorAll('input[name="swp-cover-pick"]').forEach(r => { r.checked = r.value === "scraped"; });
+      document.querySelectorAll(".swp-cover-box[data-cover]").forEach(b => b.classList.toggle("swp-cover-selected", b.dataset.cover === "scraped"));
+      wireCoverBoxes();
+    }
+
+    function fmtTime(sec) {
+      sec = Math.floor(sec || 0);
+      return `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+    }
+
     // Whole-thumbnail click-to-select for the cover boxes -- the actual
     // selection state still lives on the hidden swp-cover-pick radios (so
     // swp-apply's existing querySelector('input[name="swp-cover-pick"]:checked')
@@ -987,13 +1014,18 @@
     // more obvious click target than the radio input alone. Disabled
     // boxes (GIF-flagged incoming cover) are never wired up -- clicking
     // them does nothing, matching their disabled radio underneath.
-    document.querySelectorAll(".swp-cover-box[data-cover]:not(.swp-cover-disabled)").forEach(box => {
-      box.addEventListener("click", () => {
-        const kind = box.dataset.cover;
-        document.querySelectorAll('input[name="swp-cover-pick"]').forEach(r => { r.checked = (r.value === kind); });
-        document.querySelectorAll(".swp-cover-box[data-cover]").forEach(b => b.classList.toggle("swp-cover-selected", b.dataset.cover === kind));
+    function wireCoverBoxes() {
+      document.querySelectorAll(".swp-cover-box[data-cover]:not(.swp-cover-disabled)").forEach(box => {
+        if (box.dataset.wired) return;
+        box.dataset.wired = "1";
+        box.addEventListener("click", () => {
+          const kind = box.dataset.cover;
+          document.querySelectorAll('input[name="swp-cover-pick"]').forEach(r => { r.checked = (r.value === kind); });
+          document.querySelectorAll(".swp-cover-box[data-cover]").forEach(b => b.classList.toggle("swp-cover-selected", b.dataset.cover === kind));
+        });
       });
-    });
+    }
+    wireCoverBoxes();
 
     document.getElementById("swp-back2").onclick = opts.onBack || (() => {});
     if (opts.onDismiss) document.getElementById("swp-dismiss2").onclick = opts.onDismiss;

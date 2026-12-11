@@ -40,6 +40,7 @@
       virtualTitleTemplate: (c.virtualTitleTemplate || "").trim() || DEFAULT_TEMPLATE,
       keepVirtualTitles: !!c.keepVirtualTitles,
       skipMalePerformers: !!c.skipMalePerformers,
+      skipStartPage: !!c.skipStartPage,
       markOrganizedDefault: !!c.markOrganizedDefault,
       addZzzUploadTagDefault: !!c.addZzzUploadTagDefault,
     };
@@ -150,6 +151,8 @@
   // ── Opening the panel ──────────────────────────────────────────────────────
 
   function openPanel(targetId, render) {
+    SS().setTabs?.(TABS, onTab);
+    SS().setSettings?.(() => renderSettings(targetId, H()));
     reopening = true;
     const bar = SS().open(targetId, {
       onApplied: () => renderApplied(targetId),
@@ -238,6 +241,15 @@
     openPanel(sceneId, renderOverview);
   }
 
+  // Where a scene opens: a group's movie → Virtual Scenes; a virtual scene
+  // → Search & Scrape; anything else → Start (or Search & Scrape when the
+  // Start page is switched off).
+  async function firstScreen(scene) {
+    if (isVirtual(scene)) return () => renderSources(scene.id);
+    const st = await readSettings().catch(() => ({}));
+    return st.skipStartPage ? () => renderSources(scene.id) : () => renderStart(scene.id);
+  }
+
   async function startFromScene(sceneId) {
     const scene = await loadScene(sceneId);
     const group = groupOfOriginal(scene);
@@ -246,8 +258,102 @@
     } else {
       writeSession({ mode: "scenes", ids: [sceneId], i: 0, back: null });
       openFor = sceneId;
-      openPanel(sceneId, () => renderSources(sceneId));
+      openPanel(sceneId, await firstScreen(scene));
     }
+  }
+
+  // ── Tabs: Start · Virtual Scenes · Search & Scrape · Tagging · Review ──────
+
+  const TABS = [
+    { id: "start", label: "Start", title: "Choose how to process this scene" },
+    { id: "virtual", label: "Virtual Scenes", title: "Split a full movie into virtual scenes" },
+    { id: "search", label: "Search & Scrape", title: "Find this scene in the sources" },
+    { id: "tagging", label: "Tagging", title: "Compare and apply metadata" },
+    { id: "review", label: "Review", title: "What the scene has now; Complete Scene" },
+  ];
+
+  // The scene the tabs act on: the picked virtual scene (or the source scene)
+  // in group mode, else the queue's current scene.
+  function currentTarget() {
+    const s = readSession();
+    if (!s) return openFor;
+    if (s.mode === "group") return s.targetId || s.originalId;
+    return s.ids?.[s.i] || openFor;
+  }
+
+  function onTab(id) {
+    const t = currentTarget();
+    if (!t) return;
+    if (id === "start") renderStart(t);
+    else if (id === "virtual") openVirtualTab(t);
+    else if (id === "search") renderSources(t);
+    else if (id === "tagging") openTagging(t);
+    else if (id === "review") renderApplied(t, { review: true });
+  }
+
+  const markTab = id => SS().activeTab?.(id);
+
+  // Virtual Scenes tab: the group overview, or the way into it.
+  async function openVirtualTab(t) {
+    const s = readSession();
+    if (s?.mode === "group") { renderOverview(); return; }
+    const scene = await loadScene(t);
+    const group = groupOfOriginal(scene);
+    if (group) { startGroup(t, group.id); return; }
+    renderStart(t, { focus: "virtual" });
+  }
+
+  // Tagging tab: the last apply screen for this scene, else the combined
+  // search picks, else tagging by hand.
+  function openTagging(t) {
+    if (lastApply?.sceneId === t) { openApply(lastApply.sceneId, lastApply.record, lastApply.saved); return; }
+    if (work?.sceneId === t && Object.values(work.picked).some(Boolean)) { combineAndApply(); return; }
+    manualTag(t);
+  }
+
+  // ── Start page ─────────────────────────────────────────────────────────────
+
+  async function renderStart(sceneId, opts = {}) {
+    const h = H();
+    markTab("start");
+    h.setError(""); h.setStatus(""); h.steps(null); h.setFooter(null);
+    let scene;
+    try { scene = await loadScene(sceneId); } catch (e) { h.setError(e.message); return; }
+    const st = await readSettings().catch(() => ({}));
+    const hasFile = (scene.files || []).length > 0;
+    const groups = (scene.groups || []).filter(g => g.scene_index !== 99);
+    const why = isVirtual(scene)
+      ? "This is a virtual scene, so the next step is usually finding it in the sources."
+      : !hasFile ? "This scene has no file, so it can't be split into virtual scenes."
+      : !groups.length ? "This scene isn't in a group, so the workspace treats it as a single scene. To split a full movie into virtual scenes, add the scene to a group (the movie) first."
+      : `This scene is in ${groups.length === 1 ? "a group" : "groups"} without a data18.com/movies/ URL, so the workspace can't tell whether it's a full movie or one scene.`;
+    const canVirtual = hasFile && !isVirtual(scene) && groups.length;
+    h.content().innerHTML = `
+      <div class="sw-start">
+        <div class="sw-h">How do you want to process this scene?</div>
+        <p class="swp-hint">${esc(why)}</p>
+        <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18 and the store sites, then review and apply.</span></button>
+        <div class="sw-choice ${canVirtual ? "" : "sw-choice-off"} ${opts.focus === "virtual" ? "sw-choice-focus" : ""}">
+          <b>🎬 Create virtual scenes</b>
+          <span>${canVirtual ? "This file is a full movie: split it into one virtual scene per scene."
+            : isVirtual(scene) ? "Not available for a virtual scene." : !hasFile ? "Needs a scene with a file." : "Add the scene to a group (the movie) first."}</span>
+          ${canVirtual ? `<div class="sw-choice-groups">${groups.map(g => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-go-virtual" data-group="${g.group.id}">in “${esc(g.group.name)}”</button>`).join("")}</div>
+            <span class="sw-muted">Tip: add the group's data18.com/movies/ URL to get Data18's scene list and times; without it you mark the scenes by hand.</span>` : ""}
+        </div>
+        <button type="button" class="sw-choice" id="sw-go-manual"><b>✏️ Tag manually</b><span>Go straight to tagging with what the scene has now.</span></button>
+        <label class="swp-item-label sw-start-skip"><input type="checkbox" id="sw-start-skip" ${st.skipStartPage ? "checked" : ""} />
+          <span>Do not show this again (start on Search & Scrape; turn it back on in ⚙ Settings)</span></label>
+      </div>`;
+    document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
+    document.getElementById("sw-go-manual").onclick = () => manualTag(sceneId);
+    h.content().querySelectorAll(".sw-go-virtual").forEach(b => b.onclick = () => startGroup(sceneId, b.dataset.group));
+    document.getElementById("sw-start-skip").onchange = async e => {
+      try {
+        const cur = (await readSettings()).raw;
+        await gql(`mutation C($id: ID!, $input: Map!) { configurePlugin(plugin_id: $id, input: $input) }`,
+          { id: PLUGIN_ID, input: { ...cur, skipStartPage: e.target.checked } });
+      } catch (err) { h.setError(err.message); }
+    };
   }
 
   // ── Scenes-page queue (folded in from TaggingWorkspace) ────────────────────
@@ -327,6 +433,7 @@
   async function renderOverview() {
     const s = readSession();
     if (!s || s.mode !== "group") return;
+    markTab("virtual");
     writeSession({ ...s, targetId: null });
     const h = H();
     h.setError(""); h.setStatus("Loading group…"); h.steps(null); h.setFooter(null);
@@ -858,6 +965,7 @@
 
   function drawSources() {
     if (!work) return;
+    markTab("search");
     const h = H();
     const v = work.scene;
     const gi = work.query.scene_index;
@@ -893,7 +1001,6 @@
     h.content().innerHTML = `
       <div class="sw-scene-h">${esc(v.title || `Scene ${v.id}`)}${gi ? ` <span class="sw-muted">· scene ${gi} of its group</span>` : ""}
         ${isDone(v) ? `<span class="sw-ok">✓ complete</span>` : ""}</div>
-      ${movieOffer(v)}
       <p class="swp-hint">Pick the result that is this scene in each source. Everything picked is combined on the next screen, where you choose what to apply.</p>
       ${blocks}`;
     if (!work.gendersPending) { work.gendersPending = true; learnGenders().finally(() => { if (work) work.gendersPending = false; }); }
@@ -1014,6 +1121,7 @@
 
   function drawDuplicates(sceneId, record, dupes, saved) {
     const h = H();
+    markTab("tagging");
     h.content().innerHTML = `
       <div class="sw-dupes">
         <p class="sw-note">⚠ ${dupes.length === 1 ? "This looks like it may already be in Stash" : `${dupes.length} scenes in Stash look like this one`}:</p>
@@ -1033,6 +1141,7 @@
   let lastApply = null;
   async function openApply(sceneId, record, saved) {
     lastApply = { sceneId, record, saved };
+    markTab("tagging");
     const scene = saved?.sceneId === sceneId ? saved.scene : await loadScene(sceneId);
     const settings = await readSettings().catch(() => ({}));
     await SS().applyRecord(sceneId, record, {
@@ -1059,8 +1168,9 @@
   }
 
   // After Apply: what the scene has now, then Complete Scene (or back).
-  async function renderApplied(sceneId) {
+  async function renderApplied(sceneId, opts = {}) {
     const h = H();
+    markTab("review");
     h.steps(null); h.setStatus(""); h.setError("");
     let sc = null;
     try {
@@ -1071,7 +1181,7 @@
     // One item as text; two or more as a bulleted list.
     const list = items => items.length > 1 ? `<ul class="sw-summary-list">${items.map(x => `<li>${x}</li>`).join("")}</ul>` : (items[0] || "");
     h.content().innerHTML = `
-      <div class="swp-success">✓ Saved to the scene.</div>
+      ${opts.review ? `<div class="sw-h">What this scene has now${isDone(await loadScene(sceneId).catch(() => null)) ? ` <span class="sw-ok">✓ complete</span>` : ""}</div>` : `<div class="swp-success">✓ Saved to the scene.</div>`}
       ${sc ? `<div class="sw-summary">
         ${sc.paths?.screenshot ? `<img class="sw-summary-cover" src="${esc(sc.paths.screenshot)}&t=${Date.now()}" alt="">` : ""}
         <table class="sw-table sw-summary-table">
@@ -1084,11 +1194,10 @@
           ${row("Description", esc((sc.details || "").slice(0, 300)) + ((sc.details || "").length > 300 ? "…" : ""))}
         </table></div>` : ""}
       <p class="swp-hint">Looks right? <b>Complete Scene</b> marks it done and moves on. <b>Back to tagging</b> reopens the apply screen.</p>`;
-    h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">← Back to tagging</button>
+    h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">${opts.review && lastApply?.sceneId !== sceneId ? "← Tagging" : "← Back to tagging"}</button>
       <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene →</button>`);
     document.getElementById("sw-again").onclick = () => {
-      if (lastApply?.sceneId === sceneId) openApply(lastApply.sceneId, lastApply.record, lastApply.saved);
-      else renderSources(sceneId);
+      openTagging(sceneId);
     };
     document.getElementById("sw-complete2").onclick = () => completeScene(sceneId);
     // Start at the top (the panel keeps the apply screen's scroll position);
@@ -1143,6 +1252,9 @@
         </label>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-keep" ${st.keepVirtualTitles ? "checked" : ""} />
           <span>Keep that title when applying metadata (Title starts unticked on the apply screen)</span></label>
+        <div class="sw-sub">Start</div>
+        <label class="swp-item-label"><input type="checkbox" id="sw-set-start" ${st.skipStartPage ? "" : "checked"} />
+          <span>Show the Start page when a scene can't be routed automatically</span></label>
         <div class="sw-sub">Apply screen defaults</div>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-male" ${st.skipMalePerformers ? "" : "checked"} />
           <span>Add male performers (when unticked, male performers start unticked)</span></label>
@@ -1153,7 +1265,12 @@
         ${plugins.length ? plugins.map(p => `<div class="sw-src-plugin"><b>${esc(p)}</b>: ${srcs.filter(x => x.plugin === p).map(x => `${esc(x.label)} ${x.available ? "✓" : "✗"}`).join(", ")}</div>`).join("")
           : `<p class="sw-note">No source plugins installed. Install StashWorkspace - Data18, - Stash-box or - Store Sites.</p>`}
         <p class="sw-muted">Source settings (proxies) are under Settings → Plugins for each source plugin. Stash-boxes come from Settings → Metadata Providers.</p>
+        ${(SS().extraTabs?.() || []).map(t => `<button type="button" class="swp-btn swp-btn-secondary sw-set-extra" data-tab="${esc(t.id)}">${esc(t.label)} ›</button>`).join(" ")}
       </div>`;
+    h.content().querySelectorAll(".sw-set-extra").forEach(b => b.onclick = () => {
+      h.setError(""); h.setFooter(null);
+      (SS().extraTabs?.() || []).find(t => t.id === b.dataset.tab)?.render(_sceneId, h);
+    });
     const tpl = document.getElementById("sw-set-tpl");
     const prev = () => { document.getElementById("sw-set-prev").textContent = virtualTitle(tpl.value.trim() || DEFAULT_TEMPLATE, "Heatwave #2", 1); };
     tpl.oninput = prev; prev();
@@ -1166,6 +1283,7 @@
           virtualTitleTemplate: tpl.value.trim() || DEFAULT_TEMPLATE,
           keepVirtualTitles: document.getElementById("sw-set-keep").checked,
           skipMalePerformers: !document.getElementById("sw-set-male").checked,
+          skipStartPage: !document.getElementById("sw-set-start").checked,
           markOrganizedDefault: document.getElementById("sw-set-org").checked,
           addZzzUploadTagDefault: document.getElementById("sw-set-zzz").checked,
         } });
@@ -1175,11 +1293,7 @@
     };
   }
 
-  const settingsTimer = setInterval(() => {
-    if (!SS()) return;
-    clearInterval(settingsTimer);
-    SS().addTab({ id: "settings", label: "Settings", render: renderSettings });
-  }, 300);
+
 
   // ── Buttons and page watching ──────────────────────────────────────────────
 
@@ -1234,7 +1348,7 @@
         loadScene(id).then(scene => {
           const group = groupOfOriginal(scene);
           if (group && s.ids.length === 1) return startFromScene(id);
-          openPanel(id, () => renderSources(id));
+          return firstScreen(scene).then(f => openPanel(id, f));
         }).catch(() => { openFor = null; });
       }
     } else if (s?.mode === "group" && id === s.originalId) {

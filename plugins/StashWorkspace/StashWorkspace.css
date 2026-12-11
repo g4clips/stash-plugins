@@ -66,3 +66,14 @@
 .sw-pill.sw-pill-on { box-shadow: inset 0 0 0 2px currentColor; font-weight: 600; }
 .sw-movie-offer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .4rem .55rem; margin: .2rem 0 .6rem;
   border: 1px dashed rgba(240,195,109,.5); border-radius: 6px; background: rgba(240,195,109,.07); font-size: .85rem; }
+/* Start page */
+.sw-start { display: flex; flex-direction: column; gap: .5rem; }
+.sw-choice { display: flex; flex-direction: column; gap: .2rem; text-align: left; padding: .6rem .75rem; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.04); color: inherit; cursor: pointer; }
+button.sw-choice:hover { border-color: #4c9be8; background: rgba(76,155,232,.1); }
+.sw-choice b { font-size: 1rem; }
+.sw-choice span { font-size: .85rem; opacity: .85; }
+.sw-choice-off { opacity: .5; cursor: default; }
+.sw-choice-focus { border-color: #f0c36d; }
+.sw-choice-groups { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .2rem; }
+.sw-start-skip { margin-top: .4rem; font-size: .85rem; }

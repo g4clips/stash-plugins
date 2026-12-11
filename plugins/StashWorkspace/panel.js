@@ -365,7 +365,10 @@
   }
 
   // Extra tabs from source plugins: { id, label, render(sceneId, host) }.
-  const extraTabs = [];
+  const extraTabs = [];      // settings sections from source plugins (e.g. Known Stores)
+  let mainTabs = [];          // workflow tabs from StashWorkspace.js: { id, label, title? }
+  let onTab = null;           // (tabId) => void
+  let onSettings = null;      // () => void
 
   window.StashWorkspacePanel = {
     open(sceneId, hooks, initialRender) {
@@ -381,7 +384,15 @@
     },
     close() { ws = null; closeModal(); },
     isOpen: () => !!getModal(),
+    // Source plugins' extra screens; StashWorkspace lists them in Settings.
     addTab(tab) { if (!extraTabs.some(t => t.id === tab.id)) extraTabs.push(tab); },
+    extraTabs: () => extraTabs.slice(),
+    // Workflow tabs along the top, and what the ⚙ button opens.
+    setTabs(tabs, handler) { mainTabs = tabs; onTab = handler; },
+    setSettings(handler) { onSettings = handler; },
+    activeTab(id) {
+      document.querySelectorAll("#swp-tabs .swp-tab").forEach(x => x.classList.toggle("swp-tab-active", x.dataset.tab === id));
+    },
     host: { content: getContent, setStatus, setError, setFooter, steps: renderStepTracker, esc, gql, thumb: thumbWithHover, bindThumbs: bindThumbHovers, target: showTargetScene },
     // A record for tagging by hand: the scene's own performers/studio, plus
     // the performer named in the filename when Stash knows them.
@@ -464,8 +475,7 @@
           <button id="swp-close">✕</button>
         </div>
         <div id="swp-tabs">
-          <button id="swp-tab-main" class="swp-tab swp-tab-active" type="button">Workspace</button>
-          ${extraTabs.map(t => `<button class="swp-tab swp-tab-extra" data-tab="${esc(t.id)}" type="button">${esc(t.label)}</button>`).join("")}
+          ${mainTabs.map(t => `<button class="swp-tab" data-tab="${esc(t.id)}" type="button" title="${esc(t.title || "")}">${esc(t.label)}</button>`).join("")}
         </div>
         <div id="swp-steps" class="swp-steps" style="display:none"></div>
         <div id="swp-error"  style="display:none"></div>
@@ -476,7 +486,9 @@
       <div id="swp-hover-preview"><img alt=""></div>`;
     document.body.appendChild(overlay);
     document.getElementById("swp-close").onclick = closeModal;
-    document.getElementById("swp-settings").onclick = () => document.querySelector('#swp-tabs .swp-tab-extra[data-tab="settings"]')?.click();
+    document.getElementById("swp-settings").onclick = () => {
+      window.StashWorkspacePanel.activeTab(null); setError(""); setStatus(""); setFooter(null); onSettings?.();
+    };
     document.getElementById("swp-dock").onclick = () => setDock(readDock() ? "" : "right");
     document.getElementById("swp-dock-side").onclick = () => setDock(readDock() === "left" ? "right" : "left");
     applyDock(readDock());
@@ -484,11 +496,9 @@
     overlay.addEventListener("click", e => { if (e.target === overlay) closeModal(); });
 
     // Workspace tab redraws the workspace's first screen; extra tabs draw themselves.
-    const selectTab = btn => document.querySelectorAll("#swp-tabs .swp-tab").forEach(x => x.classList.toggle("swp-tab-active", x === btn));
-    document.getElementById("swp-tab-main").onclick = e => { selectTab(e.target); setError(""); setStatus(""); setFooter(null); initialRender?.(); };
-    document.querySelectorAll("#swp-tabs .swp-tab-extra").forEach(btn => btn.onclick = () => {
-      selectTab(btn); setError(""); setStatus(""); setFooter(null);
-      extraTabs.find(t => t.id === btn.dataset.tab)?.render(sceneId, window.StashWorkspacePanel.host);
+    document.querySelectorAll("#swp-tabs .swp-tab").forEach(btn => btn.onclick = () => {
+      window.StashWorkspacePanel.activeTab(btn.dataset.tab); setError(""); setStatus(""); setFooter(null);
+      onTab?.(btn.dataset.tab);
     });
 
     // ── Drag to move ──────────────────────────────────────────────────────

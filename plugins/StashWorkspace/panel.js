@@ -230,7 +230,7 @@
 
   // ── Apply scraped metadata directly via GraphQL ───────────────────────────
 
-  async function applyToScene(sceneId, fieldChecks, selPerfNames, scraped, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, addZzzUploadTag, stashDbIds) {
+  async function applyToScene(sceneId, fieldChecks, selPerfNames, scraped, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, addZzzUploadTag, stashDbIds, removedTagIds) {
     const input = { id: sceneId };
     if (fieldChecks.title && scraped.title) input.title = scraped.title;
     if (fieldChecks.date && scraped.date) input.date = scraped.date;
@@ -247,10 +247,11 @@
       if (merged.length !== existing.length) input.urls = merged;
     }
     if (coverPick === "scraped" && scrapedThumbnail) input.cover_image = scrapedThumbnail;
-    // Tags are always additive (merge, not replace), independent of the
-    // per-field "Use" checkboxes above -- whatever's toggled on in the
-    // chip picker gets added to whatever the scene already has.
+    // Tags: the scene's own tags start ticked in the picker; whatever is
+    // ticked is added, and a scene tag you untick is removed (removedTagIds).
+    // Independent of the per-field "Use" checkboxes above.
     const extraTagIds = selectedTagIds ? [...selectedTagIds] : [];
+    const removed = new Set(removedTagIds || []);
     if (addZzzUploadTag) {
       try {
         extraTagIds.push(await findOrCreateTagByName("zzz-upload"));
@@ -258,8 +259,8 @@
         throw new Error(`Failed to find/create "zzz-upload" tag: ${e.message}`);
       }
     }
-    if (extraTagIds.length) {
-      const existingIds = (current.tags || []).map(t => t.id);
+    if (extraTagIds.length || removed.size) {
+      const existingIds = (current.tags || []).map(t => t.id).filter(id => !removed.has(id));
       input.tag_ids = Array.from(new Set([...existingIds, ...extraTagIds]));
     }
     if (organized) input.organized = true;
@@ -788,7 +789,7 @@
       <button id="swp-apply"   class="swp-btn swp-btn-primary">Apply to Scene</button>`);
 
     bindThumbHovers();
-    const tagsReady = renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags);
+    const tagsReady = renderTagPicker(resolvedPerformers, scrapeOutput.resolvedTags, (current.tags || []).map(t => t.id));
     const fieldChanges = {}; // custom field -> new value, or null to remove
     let syncPerformers = async () => {};
     if (ws) { addStudioPicker(); addWorkspaceIcons(); addPresets(); watchScenePerformers(); }
@@ -1061,7 +1062,8 @@
         const effectiveZzzUpload = ws ? document.getElementById("swp-ws-zzz").checked
           : opts.addZzzUploadTag && !(opts.skipZzzUploadForStashDb && opts.viaStashDb);
         const organized = ws ? document.getElementById("swp-ws-org").checked : opts.markOrganized;
-        await applyToScene(sceneId, fieldChecks, selPerfs, scrapedForApply, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, effectiveZzzUpload, stashDbIds);
+        const removedTagIds = [..._existingTagIds].filter(id => !_selectedTagIds.has(id));
+        await applyToScene(sceneId, fieldChecks, selPerfs, scrapedForApply, resolvedPerformers, resolvedStudio, current, contentUrl, coverPick, scrapedThumbnail, selectedTagIds, organized, effectiveZzzUpload, stashDbIds, removedTagIds);
         const changed = Object.entries(fieldChanges);
         if (changed.length) {
           await gql(`mutation U($input: SceneUpdateInput!) { sceneUpdate(input: $input) { id } }`, { input: { id: sceneId, custom_fields: {
@@ -1188,6 +1190,7 @@
   // selection). getSelectedTagIds() below is the only source of truth
   // read at apply-time, not a DOM query.
   let _selectedTagIds = new Set();
+  let _existingTagIds = new Set(); // tags the scene has now
 
   function getSelectedTagIds() {
     return [..._selectedTagIds];
@@ -1225,11 +1228,10 @@
     return ids;
   }
 
-  async function renderTagPicker(resolvedPerformers, resolvedTags) {
-    // Deliberately does NOT pre-highlight tags the scene already has: the
-    // picker only ever ADDS (see applyToScene's merge, never a replace),
-    // so pre-checking an existing tag and letting the user "uncheck" it
-    // would falsely imply removal is possible here.
+  async function renderTagPicker(resolvedPerformers, resolvedTags, currentTagIds = []) {
+    // The scene's own tags start ticked (outlined as "on the scene") so a
+    // second visit shows what's there; unticking one removes it on Apply.
+    _existingTagIds = new Set(currentTagIds);
     const grid = document.getElementById("swp-tag-grid");
     if (!grid) return;
     try {
@@ -1246,9 +1248,10 @@
     // performer checkboxes change later elsewhere in the comparison table
     // (re-syncing on every toggle would clobber manual chip edits). Chips
     // pre-selected this way are exactly as toggleable as any manually-
-    // clicked chip -- same "picker only ever adds" invariant as above,
+    // clicked chip (the scene's own tags are added on top, see above),
     // nothing locked.
     _selectedTagIds = await computePreselectedTagIds(resolvedPerformers, resolvedTags);
+    _existingTagIds.forEach(id => _selectedTagIds.add(id));
 
     drawTagGrid(_allTagsCache);
     renderUnmatchedKeywords(resolvedTags);
@@ -1296,7 +1299,7 @@
     if (!tags.length) { grid.innerHTML = `<span class="swp-hint">No tags match.</span>`; return; }
 
     const chipHtml = t =>
-      `<span class="swp-tag-chip${_selectedTagIds.has(t.id) ? " swp-chip-on" : ""}" data-id="${esc(t.id)}" title="${esc(t.name)}">${esc(t.name)}</span>`;
+      `<span class="swp-tag-chip${_selectedTagIds.has(t.id) ? " swp-chip-on" : ""}${_existingTagIds.has(t.id) ? " swp-chip-existing" : ""}" data-id="${esc(t.id)}" title="${esc(t.name)}${_existingTagIds.has(t.id) ? " (on the scene now; untick to remove)" : ""}">${esc(t.name)}</span>`;
 
     const categories = _tagChipsCategoriesCache || [];
     if (flat || !categories.length) {

@@ -77,3 +77,6 @@ button.sw-choice:hover { border-color: #4c9be8; background: rgba(76,155,232,.1);
 .sw-choice-focus { border-color: #f0c36d; }
 .sw-choice-groups { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .2rem; }
 .sw-start-skip { margin-top: .4rem; font-size: .85rem; }
+/* Tag picker: tags the scene already has (untick to remove). */
+.swp-tag-chip.swp-chip-existing { box-shadow: inset 0 0 0 1px rgba(117,214,143,.8); }
+.swp-tag-chip.swp-chip-existing:not(.swp-chip-on) { text-decoration: line-through; opacity: .7; }

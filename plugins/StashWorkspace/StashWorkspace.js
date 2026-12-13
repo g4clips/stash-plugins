@@ -845,12 +845,57 @@
       mine.results[sourceId] = out.records;
       mine.notes[sourceId] = out.notes || [];
       mine.picked[sourceId] = autoPick(sourceId, out.records) || null;
+      // A movie's scene order on Data18 doesn't always match the file, so
+      // list every scene of the movie; the one at this scene's number stays
+      // picked, any other loads when clicked.
+      if (roleOf(sourceId) === "group") await addMovieScenes(mine, sourceId);
     } catch (e) {
       if (work !== mine) return;
       mine.results[sourceId] = [];
       mine.errors[sourceId] = e.message;
     }
     drawSources();
+  }
+
+  async function addMovieScenes(mine, sourceId) {
+    const q = mine.query;
+    if (!q.group_id || !(q.group_urls || []).some(u => u.includes("data18.com/movies/"))) return;
+    let movie;
+    try { movie = await groupMovie({ id: q.group_id, urls: q.group_urls }); } catch (_) { return; }
+    if (!movie?.scenes?.length || work !== mine) return;
+    const have = mine.results[sourceId] || [];
+    const src = srcInfo(sourceId);
+    const list = movie.scenes.map(x => {
+      const full = have.find(r => r.contentUrl === x.sceneUrl);
+      const rec = full || {
+        source: sourceId, sourceLabel: src?.label || "Data18", contentUrl: x.sceneUrl, thumbnail: x.image,
+        studioName: "", needsScrape: true,
+        scraped: { title: x.title, date: null, description: "", performers: x.performers || [], keywords: [], urls: [] },
+      };
+      rec.movieIndex = x.sceneIndex;
+      rec.movieTime = x.startSeconds != null ? `${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : x.lengthText;
+      return rec;
+    });
+    // Anything the search found that isn't in the movie list (a pasted URL) stays on top.
+    mine.results[sourceId] = [...have.filter(r => !list.includes(r)), ...list];
+  }
+
+  // A movie scene that's only listed: read its Data18 page, pick it, and
+  // search the stash-boxes again with it.
+  async function loadMovieScene(sourceId, r) {
+    const mine = work;
+    const h = H();
+    h.setStatus(`Reading Data18 scene ${r.movieIndex}…`);
+    try {
+      const out = await runTask("Workspace Search", { source: sourceId, query: { ...mine.query, data18_scene_url: r.contentUrl } }, srcInfo(sourceId).plugin);
+      const full = out.records[0];
+      if (!full || work !== mine) return;
+      Object.assign(r, full, { needsScrape: false });
+      mine.picked[sourceId] = r;
+      h.setStatus("");
+      drawSources();
+      autoBoxes().forEach(b => { mine.picked[b.id] = null; searchSource(b.id, { auto: true }); });
+    } catch (e) { h.setStatus(""); h.setError(e.message); }
   }
 
   // Word-pair overlap of two titles, 0..1 ("Bikini Snap and Pay" vs "Bikini Snap & Pay").
@@ -954,10 +999,10 @@
       <div class="sw-card ${picked ? "sw-card-picked" : ""}" data-src="${sourceId}" data-i="${i}">
         ${H().thumb(r.thumbnail, "sw-card-thumb")}
         <div class="sw-card-info">
-          <div class="sw-card-title">${esc(sc.title || "(no title)")}${r.matchType === "fingerprint" ? ` <span class="sw-badge">fingerprint match</span>` : ""}</div>
+          <div class="sw-card-title">${r.movieIndex ? `<span class="sw-badge sw-badge-idx" title="Scene ${r.movieIndex} on Data18${r.movieTime ? ` (${esc(r.movieTime)})` : ""}">#${r.movieIndex}</span> ` : ""}${esc(sc.title || "(no title)")}${r.matchType === "fingerprint" ? ` <span class="sw-badge">fingerprint match</span>` : ""}</div>
           <div class="sw-card-sub">${esc([r.studioName, sc.date].filter(Boolean).join(" · "))}</div>
           <div class="sw-card-sub">${esc((sc.performers || []).join(", "))}</div>
-          <div class="sw-card-sub"><a href="${esc(r.contentUrl)}" target="_blank" rel="noopener">${esc(r.sourceLabel)} ↗</a>${(sc.keywords || []).length ? ` · ${sc.keywords.length} tags` : ""}${r.needsScrape ? " · full details load when combined" : ""}</div>
+          <div class="sw-card-sub"><a href="${esc(r.contentUrl)}" target="_blank" rel="noopener">${esc(r.sourceLabel)} ↗</a>${(sc.keywords || []).length ? ` · ${sc.keywords.length} tags` : ""}${r.needsScrape ? (r.movieIndex ? " · click to load this scene" : " · full details load when combined") : ""}${r.movieTime ? ` · ${esc(r.movieTime)}` : ""}</div>
         </div>
         <div class="sw-card-pick">${picked ? "✓" : ""}</div>
       </div>`;
@@ -1023,10 +1068,14 @@
       if (e.target.closest("a")) return;
       const src = c.dataset.src;
       const r = work.results[src][+c.dataset.i];
-      work.picked[src] = work.picked[src] === r ? null : r;
+      if (roleOf(src) === "group" && r.needsScrape) { loadMovieScene(src, r); return; }
+      const was = work.picked[src];
+      work.picked[src] = was === r ? null : r;
       drawSources();
-      // A new Data18 or store pick changes what the stash-boxes should look for.
-      if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id, { auto: true }));
+      // A new Data18 scene: the stash-boxes search again with it. A new store
+      // pick: boxes without a pick search again.
+      if (roleOf(src) === "group" && work.picked[src] && was !== r) autoBoxes().forEach(b => { work.picked[b.id] = null; searchSource(b.id, { auto: true }); });
+      else if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id, { auto: true }));
     });
     h.content().querySelectorAll(".sw-unpick").forEach(b => b.onclick = () => { work.picked[b.dataset.src] = null; drawSources(); });
     h.content().querySelectorAll(".sw-go").forEach(b => b.onclick = () => {

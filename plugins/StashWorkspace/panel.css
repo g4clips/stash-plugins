@@ -18,6 +18,10 @@
   width: 680px; max-width: calc(100vw - 2rem);
   height: 90vh;
   max-height: 90vh;
+  /* iPad/iPhone Safari: vh counts the area under the browser bars; dvh is
+     what's actually visible (browsers without dvh keep the vh above). */
+  height: 90dvh;
+  max-height: 90dvh;
   display: flex; flex-direction: column;
   box-shadow: 0 8px 32px rgba(0,0,0,.6);
   overflow: hidden;
@@ -581,9 +585,12 @@ body.swp-docked-right #swp-modal-overlay { background: none; pointer-events: non
 body.swp-docked-left #swp-box,
 body.swp-docked-right #swp-box {
   pointer-events: auto;
-  top: 0; transform: none;
+  /* Pinned to the visible screen top and bottom, not 100vh: on iPad the
+     latter runs under Safari's toolbar and hides the bottom bars. */
+  top: 0; bottom: 0; transform: none;
   width: var(--swp-dock-width); max-width: none;
-  height: 100vh; max-height: 100vh;
+  height: auto; max-height: none;
+  max-height: 100dvh;
   border-radius: 0;
 }
 body.swp-docked-right #swp-box { left: auto; right: 0; }
@@ -603,3 +610,8 @@ body.swp-docked-right #swp-header { cursor: default; }
 .swp-badge-source { background: rgba(13,110,253,.18); color: #8ab8ff; border: 1px solid rgba(13,110,253,.35); }
 #swp-ws-presets .swp-tag-grid { margin-bottom: .6rem; }
 .swp-ws-opts { gap: 1.2rem; margin: .5rem 0; }
+
+/* The bottom bars always stay on screen: only the middle scrolls. */
+#swp-box > #swp-wsbar, #swp-box > #swp-footer { flex-shrink: 0; }
+#swp-box > #swp-wsbar, #swp-box > #swp-footer:last-child { padding-bottom: max(.6rem, env(safe-area-inset-bottom)); }
+#swp-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }

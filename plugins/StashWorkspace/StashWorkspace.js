@@ -393,9 +393,14 @@
   async function virtualScenes(groupId) {
     const d = await gql(`query($g: [ID!]) { findScenes(scene_filter: { groups: { value: $g, modifier: INCLUDES } }, filter: { per_page: -1 }) {
       scenes { id title urls custom_fields organized files { id } stash_ids { endpoint } groups { group { id } scene_index } } } }`, { g: [groupId] });
-    const list = d.findScenes.scenes.filter(isVirtual).map(s => {
-      const m = s.urls.find(u => VIRTUAL_URL.test(u)).match(VIRTUAL_URL);
+    // Virtual scenes, plus real scenes that took a virtual scene's place
+    // ("Substitute current with duplicate"); those keep the slot's start
+    // time in the custom field workspace_slot_start.
+    const slotStart = s => (s.custom_fields || {}).workspace_slot_start;
+    const list = d.findScenes.scenes.filter(s => isVirtual(s) || slotStart(s) != null).map(s => {
       const gi = s.groups.find(g => g.group.id === groupId);
+      if (!isVirtual(s)) return { ...s, index: gi?.scene_index ?? 0, start: +slotStart(s), substitute: true };
+      const m = s.urls.find(u => VIRTUAL_URL.test(u)).match(VIRTUAL_URL);
       return { ...s, index: gi?.scene_index ?? 0, start: +m[2] };
     }).sort((a, b) => a.index - b.index);
     list.forEach((v, i) => { v.end = list[i + 1]?.start ?? null; });
@@ -503,7 +508,7 @@
       <div class="sw-vs-row ${isDone(v) ? "sw-vs-done" : ""}">
         <span class="sw-vs-idx">${isDone(v) ? "✓" : "○"} <a href="/scenes/${v.id}" target="_blank" rel="noopener" title="Open this virtual scene in a new tab">Scene ${v.index} ↗</a></span>
         <span class="sw-vs-time">${fmt(v.start)} – ${v.end != null ? fmt(v.end) : fmt(fileDur)}</span>
-        <span class="sw-vs-title" title="${esc(v.title)}">${esc(v.title)}</span>
+        <span class="sw-vs-title" title="${esc(v.title)}">${v.substitute ? `<span class="sw-badge" title="A real scene stands in for this virtual scene">real scene</span> ` : ""}${esc(v.title)}</span>
         <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-cover" data-id="${v.id}" type="button" title="Set this scene's cover from the player's current frame">📷</button>
         <button class="swp-btn swp-btn-secondary swp-btn-xs sw-vs-seek" data-t="${v.start}" type="button" title="Play from this scene's start">▶</button>
         <button class="swp-btn ${isDone(v) ? "swp-btn-secondary" : "swp-btn-primary"} swp-btn-xs sw-vs-go" data-id="${v.id}" type="button">${isDone(v) ? "Review" : "Process"}</button>
@@ -722,7 +727,8 @@
     setBusy(true); h.setStatus("Undoing…");
     try {
       for (const m of after) await gql(`mutation($id: ID!) { sceneMarkerDestroy(id: $id) }`, { id: m.id });
-      if (v) await gql(`mutation($id: ID!) { sceneDestroy(input: { id: $id }) }`, { id: v.id });
+      if (v?.substitute) await leaveGroup(v.id, group.id);   // a real scene: never deleted here
+      else if (v) await gql(`mutation($id: ID!) { sceneDestroy(input: { id: $id }) }`, { id: v.id });
       setClosed(group.id, false);
     } catch (e) { h.setError(e.message); }
     finally { setBusy(false); h.setStatus(""); renderOverview(); }
@@ -740,7 +746,8 @@
       if (id === s.originalId) seek(0);
       else loadScene(id).then(v => {
         const m = (v?.urls || []).find(u => VIRTUAL_URL.test(u))?.match(VIRTUAL_URL);
-        if (m) seek(+m[2]);
+        const slot = (v?.custom_fields || {}).workspace_slot_start; // a substituted real scene
+        if (m) seek(+m[2]); else if (slot != null) seek(+slot);
       }).catch(() => {});
     }
   }
@@ -1168,23 +1175,112 @@
     openApply(sceneId, record, saved);
   }
 
+  // Server-side results carry the Stash server's own address
+  // (localhost:9999); the browser needs this Stash's address.
+  const localUrl = u => { try { const x = new URL(u, location.origin); return x.pathname + x.search; } catch (_) { return u; } };
+
+  async function leaveGroup(sceneId, groupId) {
+    const d = await gql(`query($id: ID!) { findScene(id: $id) { groups { group { id } scene_index } } }`, { id: sceneId });
+    const groups = d.findScene.groups.filter(g => g.group.id !== groupId).map(g => ({ group_id: g.group.id, scene_index: g.scene_index }));
+    await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`,
+      { i: { id: sceneId, groups, custom_fields: { remove: ["workspace_slot_start"] } } });
+  }
+
+  async function copyTags(fromId, toId) {
+    const d = await gql(`query($a: ID!, $b: ID!) { a: findScene(id: $a) { tags { id } } b: findScene(id: $b) { tags { id } } }`, { a: fromId, b: toId });
+    const ids = [...new Set([...d.b.tags.map(t => t.id), ...d.a.tags.map(t => t.id)])];
+    await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`, { i: { id: toId, tag_ids: ids } });
+    return d.a.tags.length;
+  }
+
   function drawDuplicates(sceneId, record, dupes, saved) {
     const h = H();
     markTab("tagging");
+    const s = readSession();
+    const scene = saved?.sceneId === sceneId ? saved.scene : null;
+    // The group actions: only while processing a virtual scene of a group.
+    const inGroup = s?.mode === "group" && sceneId !== s.originalId;
     h.content().innerHTML = `
       <div class="sw-dupes">
         <p class="sw-note">⚠ ${dupes.length === 1 ? "This looks like it may already be in Stash" : `${dupes.length} scenes in Stash look like this one`}:</p>
-        ${dupes.map(d => `<div class="sw-card">
-            ${H().thumb(d.paths?.screenshot, "sw-card-thumb")}
+        ${dupes.map(d => `<div class="sw-card sw-dupe" data-id="${d.id}">
+            ${H().thumb(d.paths?.screenshot ? localUrl(d.paths.screenshot) : "", "sw-card-thumb")}
             <div class="sw-card-info"><div class="sw-card-title"><a href="/scenes/${d.id}" target="_blank" rel="noopener">${esc(d.title || `Scene ${d.id}`)}</a></div>
-              <div class="sw-card-sub">${esc(d.matchReason)} · ${esc((d.performers || []).map(p => p.name).join(", "))}${d.date ? ` · ${esc(d.date)}` : ""}</div></div></div>`).join("")}
-        <p class="swp-hint">Delete & Next removes this scene; Apply anyway continues.</p>
+              <div class="sw-card-sub">${esc(d.matchReason)} · ${esc((d.performers || []).map(p => p.name).join(", "))}${d.date ? ` · ${esc(d.date)}` : ""}</div>
+              ${inGroup ? `<div class="sw-dupe-actions">
+                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-copy" title="Add this scene's tags to the scene you're processing, then continue to Tagging">Copy tags to current</button>
+                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-copydel" title="Add its tags to the scene you're processing, then delete this scene">Copy tags to current and delete duplicate</button>
+                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-sub" title="Put this scene in the group in place of the virtual scene, and delete the virtual scene">Substitute current with duplicate</button>
+              </div>
+              <div class="sw-dupe-confirm" style="display:none"></div>` : ""}
+            </div></div>`).join("")}
+        <p class="swp-hint">${inGroup ? "Or keep both: <b>Apply anyway</b> makes this its own scene and leaves the duplicate as it is." : "<b>Apply anyway</b> continues and leaves the other scene as it is."}</p>
       </div>`;
     h.bindThumbs();
     h.setFooter(`<button id="sw-dupe-back" class="swp-btn swp-btn-secondary">← Back</button>
       <button id="sw-dupe-go" class="swp-btn swp-btn-primary">Apply anyway →</button>`);
     document.getElementById("sw-dupe-back").onclick = () => { if (saved) { work = saved; drawSources(); } else renderSources(sceneId); };
     document.getElementById("sw-dupe-go").onclick = () => openApply(sceneId, record, saved);
+    if (!inGroup) return;
+
+    const card = btn => btn.closest(".sw-dupe");
+    const busyRun = async (label, fn) => {
+      setBusy(true); h.setError(""); h.setStatus(label);
+      try { await fn(); } catch (e) { h.setError(e.message); } finally { setBusy(false); h.setStatus(""); }
+    };
+    // A confirm row inside the card (no browser dialogs).
+    const confirmIn = (btn, html, onYes) => {
+      const box = card(btn).querySelector(".sw-dupe-confirm");
+      box.innerHTML = `${html} <button type="button" class="swp-btn swp-btn-primary swp-btn-xs sw-yes">Yes, do it</button>
+        <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-no">Cancel</button>`;
+      box.style.display = "";
+      box.querySelector(".sw-no").onclick = () => { box.style.display = "none"; };
+      box.querySelector(".sw-yes").onclick = () => onYes(box);
+    };
+
+    h.content().querySelectorAll(".sw-dupe-copy").forEach(b => b.onclick = () => busyRun("Copying tags…", async () => {
+      await copyTags(card(b).dataset.id, sceneId);
+      openApply(sceneId, record, saved);
+    }));
+
+    h.content().querySelectorAll(".sw-dupe-copydel").forEach(b => b.onclick = () => {
+      const dupId = card(b).dataset.id;
+      confirmIn(b, `Copy its tags here, then delete scene ${dupId}?
+        <label class="swp-item-label"><input type="checkbox" class="sw-delfile" /> <span>Also delete its file from disk (otherwise a library scan adds it back)</span></label>`,
+        box => busyRun("Copying tags and deleting the duplicate…", async () => {
+          await copyTags(dupId, sceneId);
+          const delFile = box.querySelector(".sw-delfile").checked;
+          await gql(`mutation($i: SceneDestroyInput!) { sceneDestroy(input: $i) }`,
+            { i: { id: dupId, delete_file: delFile, delete_generated: true } });
+          openApply(sceneId, record, saved);
+        }));
+    });
+
+    h.content().querySelectorAll(".sw-dupe-sub").forEach(b => b.onclick = () => {
+      const dupId = card(b).dataset.id;
+      confirmIn(b, `Put scene ${dupId} in the group in place of this virtual scene, and delete the virtual scene?`,
+        () => busyRun("Substituting…", async () => {
+          const vs = await virtualScenes(s.groupId);
+          const v = vs.find(x => x.id === sceneId);
+          if (!v) throw new Error("Couldn't find this virtual scene in the group.");
+          const d = await gql(`query($id: ID!) { findScene(id: $id) { groups { group { id } scene_index } } }`, { id: dupId });
+          const groups = d.findScene.groups.filter(g => g.group.id !== s.groupId).map(g => ({ group_id: g.group.id, scene_index: g.scene_index }));
+          await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`, { i: {
+            id: dupId, groups: [...groups, { group_id: s.groupId, scene_index: v.index }],
+            custom_fields: { partial: { workspace_slot_start: String(v.start) } } } });
+          await gql(`mutation($id: ID!) { sceneDestroy(input: { id: $id }) }`, { id: sceneId });
+          // Carry on with the real scene in that slot, with the same picks.
+          writeSession({ ...readSession(), targetId: dupId });
+          lastApply = null;
+          openPanel(dupId, () => checkThenApplyNoDupes(dupId, record));
+        }));
+    });
+  }
+
+  // Straight to Tagging for a scene we already know is the right one.
+  function checkThenApplyNoDupes(sceneId, record) {
+    work = null;
+    openApply(sceneId, record, null);
   }
 
   let lastApply = null;

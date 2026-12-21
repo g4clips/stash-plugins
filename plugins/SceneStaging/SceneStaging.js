@@ -151,11 +151,13 @@
     const e = ent(id), p = getPlayer();
     if (!e.swapped || !p || !e.orig) return;
     const t = p.currentTime() || 0, playing = !p.paused();
+    if (e.clear) { e.clear(); e.clear = null; } // drop the swap's own handlers so they can't fire on the restored source
     e.swapped = false;
     if (why) e.failed = why;
     p.error(null);
+    p.preload("metadata"); // a paused player with preload "none" would never load, so the position could not be restored
     p.src(e.orig);
-    p.one("loadedmetadata", () => { p.currentTime(t); if (playing) p.play()?.catch(() => {}); });
+    p.one("loadedmetadata", () => { p.preload(e.preload || "none"); p.currentTime(t); if (playing) p.play()?.catch(() => {}); });
     render();
   }
 
@@ -183,11 +185,16 @@
       if (!ok) { e.failed = "file missing or wrong size"; return; }
       const first = p.currentSources()[0] || {};
       const pos = p.currentTime(), playing = !p.paused();
+      e.preload = p.preload();
       e.orig = p.currentSources();
       e.swapped = true;
       const guard = setTimeout(() => revertSwap(id, "staged copy did not start"), 12000);
-      p.one("loadedmetadata", () => { clearTimeout(guard); p.currentTime(pos); if (playing) p.play()?.catch(() => {}); });
-      p.one("error", () => { clearTimeout(guard); revertSwap(id, "staged copy errored"); });
+      const onMeta = () => { clearTimeout(guard); p.off("loadedmetadata", onMeta); p.preload(e.preload); p.currentTime(pos); if (playing) p.play()?.catch(() => {}); };
+      const onErr = () => revertSwap(id, "staged copy errored");
+      e.clear = () => { clearTimeout(guard); p.off("loadedmetadata", onMeta); p.off("error", onErr); };
+      p.on("loadedmetadata", onMeta);
+      p.on("error", onErr);
+      p.preload("metadata"); // Stash starts the player with preload "none"; a paused player would never load the staged file
       p.src([{ src: url, type: first.type || "video/mp4", label: "Staged (SSD)" }]);
     } finally { e.swapping = false; render(); }
   }

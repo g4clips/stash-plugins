@@ -1,6 +1,6 @@
 name: Scene Staging
 description: Copies the scene you are tagging to a local SSD, plays it from there, then deletes the copy. Stash's database and file paths never change.
-version: 0.1.0
+version: 0.1.1
 
 exec:
   - python

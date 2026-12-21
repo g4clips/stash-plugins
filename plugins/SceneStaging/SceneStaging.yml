@@ -1,0 +1,57 @@
+name: Scene Staging
+description: Copies the scene you are tagging to a local SSD, plays it from there, then deletes the copy. Stash's database and file paths never change.
+version: 0.1.0
+
+exec:
+  - python
+  - "{pluginDir}/SceneStaging.py"
+
+interface: raw
+
+ui:
+  javascript:
+    - SceneStaging.js
+
+settings:
+  enabled:
+    displayName: Enabled
+    description: Master switch. Off by default; nothing is copied while it is off.
+    type: BOOLEAN
+  autoStage:
+    displayName: Stage automatically when a scene page opens
+    description: Off = use the Stage to SSD button in the status badge (bottom-left of scene pages). On = every scene page you open starts a copy.
+    type: BOOLEAN
+  stagingDir:
+    displayName: Staging directory (inside the Stash container)
+    description: Default /staging. Use a dedicated, mapped SSD folder outside every library path; files in it named like <scene id>.<ext> are treated as staged copies and can be removed by Clean Staging.
+    type: STRING
+  stagingUrl:
+    displayName: Staging URL prefix
+    description: Where Stash serves the staging dir (custom_served_folders). Default /custom/staging.
+    type: STRING
+  maxStaged:
+    displayName: Max staged scenes
+    description: Default 2, hard cap 2.
+    type: NUMBER
+  minFreeGB:
+    displayName: Minimum free space to keep (GB)
+    description: Default 20. A copy is refused if it would leave less than this free.
+    type: NUMBER
+  maxFileGB:
+    displayName: Skip files larger than (GB)
+    description: Default 40. 0 = no limit.
+    type: NUMBER
+
+tasks:
+  - name: Stage Scene
+    description: Copies a scene's primary file to the staging dir. Pass 'scene_id'.
+    defaultArgs:
+      mode: stage
+  - name: Unstage Scene
+    description: Deletes a scene's staged copy. Pass 'scene_id'.
+    defaultArgs:
+      mode: unstage
+  - name: Clean Staging
+    description: Removes staged copies, partial copies and status files for scenes not in 'keep' (JSON list of scene ids). Only deletes files named <scene id>.<ext>, .part or .json in the staging dir.
+    defaultArgs:
+      mode: clean

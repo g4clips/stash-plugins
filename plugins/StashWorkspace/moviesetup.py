@@ -151,27 +151,33 @@ def scrape_data18(ctx, url):
     if not raw:
         raise RuntimeError("Could not find the movie title on that Data18 page.")
 
-    duration = None
-    dur = ""
-    for b in soup.find_all("b"):
-        if "Length" in b.get_text():
-            dur = _sibling_text(b) or _text(b.parent)
-            if dur:
-                break
-    if not dur:
+    # The movie's own info box first (as the community scraper does); scene
+    # blocks further down also say "Length", so otherwise take the longest.
+    def secs(t):
+        hms = re.search(r"(\d+):(\d+):(\d+)", t or "")
+        if hms:
+            return int(hms.group(1)) * 3600 + int(hms.group(2)) * 60 + int(hms.group(3))
+        h = re.search(r"(\d+)\s*hr", t or "", re.I)
+        mn = re.search(r"(\d+)\s*min", t or "", re.I)
+        return (int(h.group(1)) if h else 0) * 3600 + (int(mn.group(1)) if mn else 0) * 60 if (h or mn) else None
+
+    def lengths(root):
+        out = []
+        for b in root.find_all("b"):
+            if "Length" in b.get_text():
+                v = secs(_sibling_text(b)) or secs(_text(b.parent))
+                if v:
+                    out.append(v)
+        return out
+
+    box = soup.find(id="body2div_b")
+    found = (lengths(box) if box else []) or lengths(soup)
+    if not found:
         for node in soup.find_all(string=re.compile("Length")):
-            t = _text(node.parent)
-            if re.search(r"\d+\s*(hr|min)|\d+:\d+:\d+", t, re.I):
-                dur = t
-                break
-    hms = re.search(r"(\d+):(\d+):(\d+)", dur)
-    if hms:
-        duration = int(hms.group(1)) * 3600 + int(hms.group(2)) * 60 + int(hms.group(3))
-    else:
-        h = re.search(r"(\d+)\s*hr", dur, re.I)
-        mn = re.search(r"(\d+)\s*min", dur, re.I)
-        if h or mn:
-            duration = (int(h.group(1)) if h else 0) * 3600 + (int(mn.group(1)) if mn else 0) * 60
+            v = secs(_text(node.parent))
+            if v:
+                found.append(v)
+    duration = max(found) if found else None
 
     date = None
     for node in soup.find_all(string=re.compile(r"Release [Dd]ate")):

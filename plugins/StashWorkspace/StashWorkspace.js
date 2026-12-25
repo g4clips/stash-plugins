@@ -114,7 +114,8 @@
   }
 
   const NOT_MOVIE_FIELD = "workspace_not_movie";
-  const FOLDER_FIELD = "workspace_folder";   // a movie folder chosen at Set up movie (no year on the group)
+  const FOLDER_FIELD = "workspace_folder";
+  const MOVE_TO_FIELD = "workspace_move_to";  // folder picked before Review ("inbox" = leave it)   // a movie folder chosen at Set up movie (no year on the group)
   const SCENE_FIELDS = `id title date details urls organized custom_fields
     files { id path basename size duration fingerprints { type value } }
     studio { id name }
@@ -157,7 +158,7 @@
     SS().setSettings?.(() => renderSettings(targetId, H()));
     reopening = true;
     const bar = SS().open(targetId, {
-      onApplied: () => renderApplied(targetId),
+      onApplied: () => afterApply(targetId),
       onDeleted: id => (readSession()?.mode === "scenes" ? removeFromQueue(id) : renderOverview()),
       onClose: () => { if (!reopening) { clearSession(); openFor = null; } },
       onBusy: setBusy,
@@ -1593,11 +1594,19 @@
         </table></div>` : ""}
       <p class="swp-hint">Looks right? <b>Complete Scene</b> marks it done and moves on. <b>Back to tagging</b> reopens the apply screen.</p>`;
     h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">${opts.review && lastApply?.sceneId !== sceneId ? "← Tagging" : "← Back to tagging"}</button>
-      <button id="sw-move-now2" class="swp-btn swp-btn-secondary" style="display:none" title="Pick the folder and move the file now">📁 Move file…</button>
       <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene →</button>`);
-    manualMoveCandidate(sceneId).then(c => {
-      const b = document.getElementById("sw-move-now2");
-      if (c && b) { b.style.display = ""; b.onclick = () => moveNow(sceneId, () => renderApplied(sceneId, opts)); }
+    ownInboxFile(sceneId).then(c => {
+      const t = document.querySelector(".sw-summary-table");
+      if (!c || !t) return;
+      const to = (c.scene.custom_fields || {})[MOVE_TO_FIELD];
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<th>File</th><td>${esc(c.file.basename)}<br>${
+        !to ? `<span class="sw-todo">in the inbox; you'll be asked where it goes on Complete Scene</span>`
+        : to === "inbox" ? `<span class="sw-muted">stays in the inbox</span>`
+        : `→ <b>${esc(to)}</b> <span class="sw-muted">(moved on Complete Scene)</span>`}
+        <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-change">📁 ${to ? "Change folder" : "Choose folder"}…</button></td>`;
+      t.prepend(tr);
+      document.getElementById("sw-move-change").onclick = async () => { await offerMove(c, { pick: true }); renderApplied(sceneId, opts); };
     }).catch(() => {});
     document.getElementById("sw-again").onclick = () => {
       openTagging(sceneId);
@@ -1621,11 +1630,17 @@
     } catch (e) { h.setError(`Could not mark the scene complete: ${e.message}`); return; }
     finally { setBusy(false); }
 
-    // Inbox file? Ask where it goes before moving on.
+    // Inbox file? Use the folder picked before Review, or ask now.
     try {
       const c = await moveCandidate(sceneId);
-      if (c) await offerMove(c);
-    } catch (e) { h.setError(`Couldn't check the file's location: ${e.message}`); }
+      const to = c && (c.scene.custom_fields || {})[MOVE_TO_FIELD];
+      if (c && to && to !== "inbox") {
+        await runTask("Move Enqueue", { scene_id: c.scene.id, file_id: c.file.id, dest_dir: to, check_times: c.checkTimes });
+        await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`,
+          { i: { id: c.scene.id, custom_fields: { remove: [MOVE_TO_FIELD] } } });
+        pollMoves(true);
+      } else if (c && !to) await offerMove(c);
+    } catch (e) { h.setError(`Couldn't move the file: ${e.message}`); }
 
     const s = readSession();
     if (s?.mode === "group") {
@@ -1703,6 +1718,31 @@
     return { scene: target, file, checkTimes, group: g, ms };
   }
 
+  // The scene's own file, if it's in the inbox (not a virtual scene's movie).
+  async function ownInboxFile(sceneId) {
+    const ms = await moveSettings();
+    const target = await loadScene(sceneId);
+    const file = (target.files || [])[0];
+    if (!file || !under(file.path, ms.inbox)) return null;
+    const g = (target.groups || []).find(x => x.scene_index === 99)?.group || (target.groups || [])[0]?.group || null;
+    return { scene: target, file, checkTimes: [], group: g, ms };
+  }
+
+  // After Apply: an inbox file gets its folder picked now, so Review shows it.
+  async function afterApply(sceneId) {
+    try {
+      const c = await ownInboxFile(sceneId);
+      if (c && !(c.scene.custom_fields || {})[MOVE_TO_FIELD]) {
+        const s = readSession();
+        if (s?.mode === "group" && s.originalId === sceneId) {
+          try { c.checkTimes = (await virtualScenes(s.groupId)).filter(v => !v.substitute).map(v => v.start); } catch (_) {}
+        }
+        await offerMove(c, { pick: true });
+      }
+    } catch (e) { H().setError(e.message); }
+    renderApplied(sceneId);
+  }
+
   async function moveNow(sceneId, back) {
     const h = H();
     try {
@@ -1725,7 +1765,8 @@
   }
 
   // Resolves when you've chosen: true = queued, false = left in the inbox.
-  function offerMove(c) {
+  // opts.pick: only choose (saved on the scene for Complete Scene), don't move.
+  function offerMove(c, opts = {}) {
     return new Promise(async resolve => {
       const h = H();
       markTab(null);
@@ -1744,7 +1785,7 @@
         }
         h.content().innerHTML = `
           <div class="sw-move">
-            <div class="sw-h">Move to the library</div>
+            <div class="sw-h">${opts.pick ? "Where does this file go?" : "Move to the library"}</div>
             <p class="swp-hint"><b>${esc(c.file.basename)}</b> (${gb(c.file.size)}) is in the inbox.${c.checkTimes.length ? ` It's the movie for ${c.checkTimes.length} virtual scenes, which are all complete; their links keep working after the move.` : ""} Pick its folder:</p>
             <div class="sw-move-path"><input class="sw-input" id="sw-move-path" value="${esc(path)}" />
               <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-go">Go</button></div>
@@ -1757,7 +1798,7 @@
             : `<p class="sw-note">This folder doesn't exist yet; it's created when the move starts.</p>`}
             <div class="sw-move-new"><input class="sw-input" id="sw-move-newname" placeholder="New folder name" />
               <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-mkdir" ${b.exists ? "" : "disabled"}>New folder</button></div>
-            <p class="swp-hint">It's copied in the background and checked before the inbox file is removed; you can keep working or leave this page.</p>
+            <p class="swp-hint">${opts.pick ? "Nothing moves yet: the folder shows on Review, and the file is moved when you click Complete Scene." : "It's copied in the background and checked before the inbox file is removed; you can keep working or leave this page."}</p>
           </div>`;
         h.content().querySelectorAll(".sw-dir, .sw-crumb").forEach(el => el.onclick = e => { e.preventDefault(); path = el.dataset.p; draw(); });
         document.getElementById("sw-move-go").onclick = () => { path = document.getElementById("sw-move-path").value.trim(); draw(); };
@@ -1766,10 +1807,16 @@
           try { const r = await runTask("Move Mkdir", { parent: path, name }); path = r.path; draw(); } catch (e) { h.setError(e.message); }
         };
         h.setFooter(`<button id="sw-move-leave" class="swp-btn swp-btn-secondary">Leave in inbox</button>
-          <button id="sw-move-ok" class="swp-btn swp-btn-primary">Move to ${esc(path.split("/").pop() || path)} →</button>`);
-        document.getElementById("sw-move-leave").onclick = () => done(false);
+          <button id="sw-move-ok" class="swp-btn swp-btn-primary">${opts.pick ? "Use this folder" : "Move to"} ${esc(path.split("/").pop() || path)} →</button>`);
+        const savePick = v => gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`,
+          { i: { id: c.scene.id, custom_fields: { partial: { [MOVE_TO_FIELD]: v } } } });
+        document.getElementById("sw-move-leave").onclick = async () => {
+          if (opts.pick) { try { await savePick("inbox"); } catch (e) { return h.setError(e.message); } }
+          done(false);
+        };
         document.getElementById("sw-move-ok").onclick = async () => {
           const dest = document.getElementById("sw-move-path").value.trim() || path;
+          if (opts.pick) { try { await savePick(dest); done(dest); } catch (e) { h.setError(e.message); } return; }
           try {
             setBusy(true);
             await runTask("Move Enqueue", { scene_id: c.scene.id, file_id: c.file.id, dest_dir: dest, check_times: c.checkTimes });

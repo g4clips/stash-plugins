@@ -52,6 +52,12 @@ stays the same file on the same scene, and Stash refuses if the name is taken.
 Not offered while the file is being moved.
 
 ## Move from inbox to library
+**Before Review:** after Apply, a scene whose own file is in the inbox asks
+where the file goes (or Leave in inbox). Nothing moves yet; Review shows the
+folder in a **File** row (with Change folder…), and Complete Scene queues the
+move to it without asking again. The choice is the scene custom field
+`workspace_move_to` ("inbox" = leave it), cleared once the move is queued.
+
 You can also move a file before completing the scene: **Move it to the
 library…** on the Start page, or **📁 Move file…** on the Review screen, opens
 the same folder picker (same safe copy, verify, scan, swap, delete).

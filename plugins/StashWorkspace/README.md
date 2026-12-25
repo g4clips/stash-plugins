@@ -14,6 +14,23 @@ One workspace for finding and applying scene metadata.
 - **Virtual scenes** (`virtual.js`): clicking a virtual scene's empty player
   opens the original at its start.
 
+## Move from inbox to library
+When you complete a scene whose file is in the inbox (`/inbox`), the
+workspace asks where it goes: a folder browser under `/data` with New
+folder, pre-filled with `/data/movies/<Title> (<Year>)` for a movie.
+"Leave in inbox" is always an option. For a movie split into virtual
+scenes, the movie's file is offered once every scene is complete.
+
+The move runs in a background worker on the Stash server (`mover.py`), one
+file at a time, and keeps going if you leave the page: copy to
+`<name>.swmove.part`, fsync, check size and checksum, link into place
+(never overwriting), scan that path, check Stash added it as a second file
+on the same scene, make it the primary file, then `deleteFiles` the inbox
+file. Any failure keeps the inbox file and shows the error with Retry; a
+move cut short by a Stash restart shows as interrupted. Progress shows on
+the "Moves" button in the panel's bottom bar. `moveFiles` is never used for
+this, and the database is never edited directly.
+
 ## Sources are plugins
 Install the sources you want; the workspace finds them at runtime:
 

@@ -1,6 +1,6 @@
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (StashWorkspace - Data18, - Stash-box, - Store Sites).
-version: "0.10.0"
+version: "0.11.0"
 
 exec:
   - python
@@ -38,6 +38,22 @@ settings:
     displayName: Add zzz-upload by default
     description: Starts "Add zzz-upload tag" ticked even when the scene came from StashDB (it is always ticked when nothing came from stashdb.org).
     type: BOOLEAN
+  inboxPath:
+    displayName: Inbox folder
+    description: 'Files under this folder are offered a move to the library on Complete Scene. Default: /inbox'
+    type: STRING
+  libraryRoot:
+    displayName: Library folder
+    description: 'Move destinations are picked under this folder. Default: /data'
+    type: STRING
+  moviesRoot:
+    displayName: Movies folder
+    description: 'A movie''s file is pre-filled as <this>/<Title> (<Year>). Default: /data/movies'
+    type: STRING
+  moveMinFreeGB:
+    displayName: Free space to keep when moving (GB)
+    description: 'A move is refused if it would leave less than this free in the destination. Default: 10'
+    type: NUMBER
   proxyUrl:
     displayName: Outbound Proxy URL (optional)
     description: Shared fallback proxy for source plugins that have none of their own.
@@ -52,3 +68,27 @@ tasks:
     description: Likely duplicate local scenes for a record (stash_id, performers + title, phash).
     defaultArgs:
       mode: duplicates
+  - name: Move Browse
+    description: Lists the folders under a library path. Pass 'path'.
+    defaultArgs:
+      mode: move_browse
+  - name: Move Mkdir
+    description: Creates a folder under the library. Pass 'parent' and 'name'.
+    defaultArgs:
+      mode: move_mkdir
+  - name: Move Enqueue
+    description: Queues a copy-verify-scan-swap move of a scene's inbox file. Pass 'scene_id', 'file_id', 'dest_dir'.
+    defaultArgs:
+      mode: move_enqueue
+  - name: Move Retry
+    description: Queues a failed move again. Pass 'job_id'.
+    defaultArgs:
+      mode: move_retry
+  - name: Move Dismiss
+    description: Removes a finished or failed move from the list. Pass 'job_id'.
+    defaultArgs:
+      mode: move_dismiss
+  - name: Move Status
+    description: Publishes the move list (and marks moves a restart cut short).
+    defaultArgs:
+      mode: move_status

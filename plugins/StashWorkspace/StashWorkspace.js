@@ -114,7 +114,7 @@
   }
 
   const SCENE_FIELDS = `id title date details urls organized custom_fields
-    files { id basename duration fingerprints { type value } }
+    files { id path basename size duration fingerprints { type value } }
     studio { id name }
     performers { id name }
     stash_ids { endpoint stash_id }
@@ -203,6 +203,8 @@
     // changes" on the sources screen), so the toolbar has no second blue button.
     add("Tag manually", () => manualTag(readSession()?.targetId || targetId));
     add("Exit", exitWorkspace);
+    drawMovesButton();
+    checkMovesOnce();
     const onBusy = b => buttons.forEach(x => { x.disabled = b || x.dataset.off === "1"; });
     busyListeners.clear();
     busyListeners.add(onBusy);
@@ -1364,6 +1366,12 @@
     } catch (e) { h.setError(`Could not mark the scene complete: ${e.message}`); return; }
     finally { setBusy(false); }
 
+    // Inbox file? Ask where it goes before moving on.
+    try {
+      const c = await moveCandidate(sceneId);
+      if (c) await offerMove(c);
+    } catch (e) { h.setError(`Couldn't check the file's location: ${e.message}`); }
+
     const s = readSession();
     if (s?.mode === "group") {
       const vs = await virtualScenes(s.groupId);
@@ -1379,6 +1387,198 @@
       h.content().innerHTML = `<div class="swp-success">✓ Scene complete.</div>`;
       h.setFooter(null);
     }
+  }
+
+  // ── Move from inbox to library (mover.py) ──────────────────────────────────
+  //
+  // On Complete Scene: if the scene's file is in the inbox, ask where it goes
+  // (always confirmed; "Leave in inbox" is fine). A virtual scene has no file:
+  // its movie's file is offered once every scene of the movie is complete.
+  // The copy runs in a background worker on the Stash server; this panel
+  // only shows its progress (from the tag __stashworkspace_moves__).
+
+  const MOVES_TAG = "__stashworkspace_moves__";
+  const stripName = n => String(n || "").replace(/[\\/:*?"<>|]/g, "").trim().replace(/^\.+|\.+$/g, "");
+  const gb = n => n == null ? "?" : `${(n / 1024 ** 3).toFixed(n >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
+  const under = (p, root) => !!p && (p === root || p.startsWith(root.replace(/\/$/, "") + "/"));
+
+  async function moveSettings() {
+    const c = (await readSettings()).raw;
+    const clean = (v, d) => (String(v || "").trim().replace(/\/+$/, "") || d);
+    return { inbox: clean(c.inboxPath, "/inbox"), library: clean(c.libraryRoot, "/data"), movies: clean(c.moviesRoot, "/data/movies") };
+  }
+
+  // What to offer after `sceneId` is completed: { scene, file, checkTimes, title, group } or null.
+  async function moveCandidate(sceneId) {
+    const ms = await moveSettings();
+    const s = readSession();
+    let target = await loadScene(sceneId);
+    let checkTimes = [];
+    if (s?.mode === "group" && sceneId !== s.originalId && isVirtual(target)) {
+      // The movie's file moves only when every one of its scenes is done.
+      const vs = await virtualScenes(s.groupId);
+      if (!vs.length || vs.some(v => !isDone(v))) return null;
+      target = await loadScene(s.originalId);
+      checkTimes = vs.filter(v => !v.substitute).map(v => v.start);
+    } else if (s?.mode === "group" && sceneId === s.originalId) {
+      const vs = await virtualScenes(s.groupId);
+      if (vs.some(v => !isDone(v))) return null;
+      checkTimes = vs.filter(v => !v.substitute).map(v => v.start);
+    }
+    const file = (target.files || [])[0];
+    if (!file || !under(file.path, ms.inbox)) return null;
+    const g = (target.groups || [])[0]?.group || null;
+    return { scene: target, file, checkTimes, group: g, ms };
+  }
+
+  // /data/movies/<Title> (<Year>) for a scene in a movie group.
+  async function suggestedFolder(c) {
+    if (!c.group) return c.ms.library;
+    let date = null;
+    try { date = (await gql(`query($id: ID!) { findGroup(id: $id) { date } }`, { id: c.group.id })).findGroup?.date; } catch (_) {}
+    const year = (date || "").slice(0, 4);
+    return `${c.ms.movies}/${stripName(c.group.name)}${year ? ` (${year})` : ""}`;
+  }
+
+  // Resolves when you've chosen: true = queued, false = left in the inbox.
+  function offerMove(c) {
+    return new Promise(async resolve => {
+      const h = H();
+      markTab(null);
+      let path = await suggestedFolder(c);
+      const done = v => { h.setFooter(null); resolve(v); };
+      const draw = async () => {
+        h.setError("");
+        h.content().innerHTML = `<p class="swp-hint">Loading folders…</p>`;
+        let b;
+        try { b = await runTask("Move Browse", { path }); } catch (e) { h.setError(e.message); b = { path, exists: false, dirs: [], root: c.ms.library }; }
+        path = b.path;
+        const crumbs = []; let acc = "";
+        for (const part of path.split("/").filter(Boolean)) {
+          acc += `/${part}`;
+          crumbs.push(under(acc, b.root) ? `<a href="#" class="sw-crumb" data-p="${esc(acc)}">${esc(part)}</a>` : esc(part));
+        }
+        h.content().innerHTML = `
+          <div class="sw-move">
+            <div class="sw-h">Move to the library</div>
+            <p class="swp-hint"><b>${esc(c.file.basename)}</b> (${gb(c.file.size)}) is in the inbox.${c.checkTimes.length ? ` It's the movie for ${c.checkTimes.length} virtual scenes, which are all complete; their links keep working after the move.` : ""} Pick its folder:</p>
+            <div class="sw-move-path"><input class="sw-input" id="sw-move-path" value="${esc(path)}" />
+              <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-go">Go</button></div>
+            <div class="sw-crumbs">/${crumbs.join(" / ")}</div>
+            ${b.exists ? `<div class="sw-dirs">
+                ${path !== b.root ? `<button type="button" class="sw-dir" data-p="${esc(path.replace(/\/[^/]+$/, "") || "/")}">↑ ..</button>` : ""}
+                ${b.dirs.map(d => `<button type="button" class="sw-dir" data-p="${esc(path + "/" + d)}">📁 ${esc(d)}</button>`).join("") || `<span class="sw-muted">No subfolders.</span>`}
+              </div>
+              <p class="sw-muted">${gb(b.free)} free here.</p>`
+            : `<p class="sw-note">This folder doesn't exist yet; it's created when the move starts.</p>`}
+            <div class="sw-move-new"><input class="sw-input" id="sw-move-newname" placeholder="New folder name" />
+              <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-mkdir" ${b.exists ? "" : "disabled"}>New folder</button></div>
+            <p class="swp-hint">It's copied in the background and checked before the inbox file is removed; you can keep working or leave this page.</p>
+          </div>`;
+        h.content().querySelectorAll(".sw-dir, .sw-crumb").forEach(el => el.onclick = e => { e.preventDefault(); path = el.dataset.p; draw(); });
+        document.getElementById("sw-move-go").onclick = () => { path = document.getElementById("sw-move-path").value.trim(); draw(); };
+        document.getElementById("sw-move-mkdir").onclick = async () => {
+          const name = document.getElementById("sw-move-newname").value;
+          try { const r = await runTask("Move Mkdir", { parent: path, name }); path = r.path; draw(); } catch (e) { h.setError(e.message); }
+        };
+        h.setFooter(`<button id="sw-move-leave" class="swp-btn swp-btn-secondary">Leave in inbox</button>
+          <button id="sw-move-ok" class="swp-btn swp-btn-primary">Move to ${esc(path.split("/").pop() || path)} →</button>`);
+        document.getElementById("sw-move-leave").onclick = () => done(false);
+        document.getElementById("sw-move-ok").onclick = async () => {
+          const dest = document.getElementById("sw-move-path").value.trim() || path;
+          try {
+            setBusy(true);
+            await runTask("Move Enqueue", { scene_id: c.scene.id, file_id: c.file.id, dest_dir: dest, check_times: c.checkTimes });
+            pollMoves(true);
+            done(true);
+          } catch (e) { h.setError(e.message); }
+          finally { setBusy(false); }
+        };
+      };
+      draw();
+    });
+  }
+
+  // ── Moves status (read from the tag; the worker keeps it current) ──────────
+
+  let moves = { jobs: [] };
+  let movesTimer = null;
+  async function readMoves() {
+    try {
+      const d = await gql(`query($q: String) { findTags(filter: { q: $q, per_page: 5 }) { tags { name description } } }`, { q: MOVES_TAG });
+      const t = d.findTags.tags.find(x => x.name === MOVES_TAG);
+      moves = t?.description ? JSON.parse(t.description) : { jobs: [] };
+    } catch (_) { /* keep the last */ }
+    drawMovesButton();
+    if (document.getElementById("sw-moves")) drawMoves();
+    return moves;
+  }
+  const activeMoves = () => (moves.jobs || []).filter(j => ["queued", "copying", "verifying", "scanning", "finishing"].includes(j.state));
+  function pollMoves(now) {
+    clearTimeout(movesTimer);
+    const tick = async () => { await readMoves(); movesTimer = setTimeout(tick, activeMoves().length ? 3000 : 30000); };
+    if (now) tick(); else movesTimer = setTimeout(tick, 3000);
+  }
+  // Once per page: the server marks moves a restart cut short as failed.
+  let movesChecked = false;
+  function checkMovesOnce() {
+    if (movesChecked) return;
+    movesChecked = true;
+    runTask("Move Status", {}).catch(() => {}).finally(() => pollMoves(true));
+  }
+
+  function moveSummary() {
+    const a = activeMoves(), failed = (moves.jobs || []).filter(j => j.state === "failed");
+    if (!a.length && !failed.length) return (moves.jobs || []).length ? "Moves ✓" : "";
+    const cur = a.find(j => j.state !== "queued");
+    const pct = cur && cur.size ? Math.floor(100 * (cur.copied || 0) / cur.size) : null;
+    return [cur ? `Moving ${cur.state === "copying" ? `${pct}%` : cur.state}` : a.length ? `${a.length} queued` : "",
+      failed.length ? `⚠ ${failed.length} failed` : ""].filter(Boolean).join(" · ");
+  }
+  function drawMovesButton() {
+    const bar = document.getElementById("swp-wsbar");
+    if (!bar) return;
+    let b = document.getElementById("sw-moves-btn");
+    const label = moveSummary();
+    if (!label) { b?.remove(); return; }
+    if (!b) {
+      b = document.createElement("button");
+      b.id = "sw-moves-btn"; b.type = "button"; b.className = "swp-btn swp-btn-secondary";
+      b.onclick = () => drawMoves();
+      bar.insertBefore(b, bar.firstChild);
+    }
+    b.textContent = label;
+    b.classList.toggle("sw-moves-bad", label.includes("⚠"));
+  }
+
+  function drawMoves() {
+    const h = H();
+    markTab(null);
+    const jobs = (moves.jobs || []).slice().reverse();
+    const row = j => {
+      const pct = j.size ? Math.floor(100 * (j.copied || 0) / j.size) : 0;
+      const state = { queued: "Queued", copying: `Copying ${pct}%`, verifying: "Verifying the copy", scanning: "Stash is scanning it",
+        finishing: "Setting it as the scene's file", done: "✓ Done", failed: j.interrupted ? "⚠ Interrupted" : "⚠ Failed" }[j.state] || j.state;
+      return `<div class="sw-move-job sw-move-${j.state}">
+        <div><b>${esc(j.src.split("/").pop())}</b> <span class="sw-muted">${gb(j.size)} · scene <a href="/scenes/${esc(j.sceneId)}" target="_blank" rel="noopener">${esc(j.sceneId)}</a></span></div>
+        <div class="sw-muted">→ ${esc(j.destDir)}</div>
+        ${j.state === "copying" ? `<div class="sw-bar"><div style="width:${pct}%"></div></div>` : ""}
+        <div class="sw-move-state">${state}${j.error ? ` <span class="sw-note">${esc(j.error)}</span>` : ""}</div>
+        ${j.state === "failed" || j.state === "done" ? `<div class="sw-move-actions">
+          ${j.state === "failed" ? `<button type="button" class="swp-btn swp-btn-primary swp-btn-xs sw-move-retry" data-id="${j.id}">Retry</button>` : ""}
+          <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-move-dismiss" data-id="${j.id}">Dismiss</button></div>` : ""}
+      </div>`;
+    };
+    h.content().innerHTML = `<div id="sw-moves"><div class="sw-h">Moves to the library</div>
+      ${jobs.length ? jobs.map(row).join("") : `<p class="sw-muted">No moves.</p>`}
+      <p class="swp-hint">A failed or interrupted move never removes the inbox file. Retry copies it again from the start.</p></div>`;
+    h.setFooter(null);
+    h.content().querySelectorAll(".sw-move-retry").forEach(b => b.onclick = async () => {
+      try { await runTask("Move Retry", { job_id: b.dataset.id }); pollMoves(true); } catch (e) { h.setError(e.message); }
+    });
+    h.content().querySelectorAll(".sw-move-dismiss").forEach(b => b.onclick = async () => {
+      try { await runTask("Move Dismiss", { job_id: b.dataset.id }); pollMoves(true); } catch (e) { h.setError(e.message); }
+    });
   }
 
   // ── Settings tab ───────────────────────────────────────────────────────────
@@ -1398,6 +1598,15 @@
         </label>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-keep" ${st.keepVirtualTitles ? "checked" : ""} />
           <span>Keep that title when applying metadata (Title starts unticked on the apply screen)</span></label>
+        <div class="sw-sub">Move to the library</div>
+        <label class="sw-field">Inbox folder (files here are offered a move on Complete Scene)
+          <input class="sw-input" id="sw-set-inbox" value="${esc(st.raw.inboxPath || "/inbox")}" /></label>
+        <label class="sw-field">Library folder (destinations are picked under it)
+          <input class="sw-input" id="sw-set-lib" value="${esc(st.raw.libraryRoot || "/data")}" /></label>
+        <label class="sw-field">Movies folder (a movie's file is pre-filled as &lt;movies&gt;/&lt;Title&gt; (&lt;Year&gt;))
+          <input class="sw-input" id="sw-set-movies" value="${esc(st.raw.moviesRoot || "/data/movies")}" /></label>
+        <label class="sw-field">Free space to keep in the destination (GB)
+          <input class="sw-input" id="sw-set-free" type="number" min="0" value="${esc(st.raw.moveMinFreeGB ?? 10)}" /></label>
         <div class="sw-sub">Start</div>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-start" ${st.skipStartPage ? "" : "checked"} />
           <span>Show the Start page when a scene can't be routed automatically</span></label>
@@ -1430,6 +1639,10 @@
           keepVirtualTitles: document.getElementById("sw-set-keep").checked,
           skipMalePerformers: !document.getElementById("sw-set-male").checked,
           skipStartPage: !document.getElementById("sw-set-start").checked,
+          inboxPath: document.getElementById("sw-set-inbox").value.trim() || "/inbox",
+          libraryRoot: document.getElementById("sw-set-lib").value.trim() || "/data",
+          moviesRoot: document.getElementById("sw-set-movies").value.trim() || "/data/movies",
+          moveMinFreeGB: Number(document.getElementById("sw-set-free").value) || 0,
           markOrganizedDefault: document.getElementById("sw-set-org").checked,
           addZzzUploadTagDefault: document.getElementById("sw-set-zzz").checked,
         } });

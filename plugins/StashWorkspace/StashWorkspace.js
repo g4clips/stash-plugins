@@ -533,7 +533,7 @@
             <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
           </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
 
-        ${renameBlock(original)}
+        ${renameBlock(original, group)}
 
         ${allDone ? `<div class="swp-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
 
@@ -597,9 +597,12 @@
 
   // Shown on the Virtual Scenes overview only when the movie file doesn't
   // end in "#<number>" yet; pre-filled with the cleaned name, editable.
-  function renameBlock(original) {
+  // Only the full movie file (scene_index 99 in this group), not a single
+  // scene that happens to be in the movie's group.
+  function renameBlock(original, group) {
     const f = original.files?.[0];
-    if (!f || endsInNumber(f.basename)) return "";
+    const isMovie = (original.groups || []).some(g => g.group.id === group.id && g.scene_index === 99);
+    if (!f || !isMovie || endsInNumber(f.basename)) return "";
     return `
         <div class="sw-rename">
           <div class="sw-sub">Rename the movie file</div>

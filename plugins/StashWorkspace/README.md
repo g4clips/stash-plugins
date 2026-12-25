@@ -16,7 +16,8 @@ One workspace for finding and applying scene metadata.
 
 ## Rename the movie file
 Movie files end in `#<number>` (for example `Heatwave #2.mp4`). When a movie's
-full file (the scene with scene index 99 in the group) doesn't yet, the Virtual Scenes overview shows **Rename the movie file**,
+full file (the scene with scene index 99 in the group) ends in a plain number
+(`Title 2`, `Title v2`), the Virtual Scenes overview shows **Rename the movie file**,
 pre-filled with the cleaned name: `Title 2` and `Title v2` become `Title #2`;
 a trailing year (`Title 2019`) is left alone. The name is editable. The file
 is renamed where it is with Stash's own move (same folder, so no copy): it

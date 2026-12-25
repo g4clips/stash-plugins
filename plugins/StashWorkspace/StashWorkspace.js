@@ -593,16 +593,16 @@
     if (!m || (!m[1] && /^(19|20)\d\d$/.test(m[2]))) return name;
     return `${base.slice(0, m.index).trimEnd()} #${m[2]}${ext}`;
   }
-  const endsInNumber = name => /#\d+$/.test(name.replace(/\.[^.]+$/, ""));
 
-  // Shown on the Virtual Scenes overview only when the movie file doesn't
-  // end in "#<number>" yet; pre-filled with the cleaned name, editable.
+  // Shown on the Virtual Scenes overview only when the movie file ends in a
+  // number the rule would change ("Title 2", "Title v2"); un-numbered movies
+  // are left alone. Pre-filled with the cleaned name, editable.
   // Only the full movie file (scene_index 99 in this group), not a single
   // scene that happens to be in the movie's group.
   function renameBlock(original, group) {
     const f = original.files?.[0];
     const isMovie = (original.groups || []).some(g => g.group.id === group.id && g.scene_index === 99);
-    if (!f || !isMovie || endsInNumber(f.basename)) return "";
+    if (!f || !isMovie || cleanMovieName(f.basename) === f.basename) return "";
     return `
         <div class="sw-rename">
           <div class="sw-sub">Rename the movie file</div>

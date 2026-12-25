@@ -157,7 +157,7 @@ def scrape_data18(ctx, url):
         hms = re.search(r"(\d+):(\d+):(\d+)", t or "")
         if hms:
             return int(hms.group(1)) * 3600 + int(hms.group(2)) * 60 + int(hms.group(3))
-        h = re.search(r"(\d+)\s*hr", t or "", re.I)
+        h = re.search(r"(\d+)\s*(?:hr|hour)", t or "", re.I)
         mn = re.search(r"(\d+)\s*min", t or "", re.I)
         return (int(h.group(1)) if h else 0) * 3600 + (int(mn.group(1)) if mn else 0) * 60 if (h or mn) else None
 
@@ -165,7 +165,7 @@ def scrape_data18(ctx, url):
         out = []
         for b in root.find_all("b"):
             if "Length" in b.get_text():
-                v = secs(_sibling_text(b)) or secs(_text(b.parent))
+                v = secs(_text(b.parent)) or secs(_sibling_text(b))
                 if v:
                     out.append(v)
         return out

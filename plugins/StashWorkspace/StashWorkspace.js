@@ -248,6 +248,7 @@
   // Start page is switched off).
   async function firstScreen(scene) {
     if (isVirtual(scene)) return () => renderSources(scene.id);
+    if (needsRename(scene)) return () => renderStart(scene.id);   // even with "skip Start page"
     const st = await readSettings().catch(() => ({}));
     return st.skipStartPage ? () => renderSources(scene.id) : () => renderStart(scene.id);
   }
@@ -255,7 +256,7 @@
   async function startFromScene(sceneId) {
     const scene = await loadScene(sceneId);
     const group = groupOfOriginal(scene);
-    if (group) {
+    if (group && !needsRename(scene)) {
       startGroup(sceneId, group.id);
     } else {
       writeSession({ mode: "scenes", ids: [sceneId], i: 0, back: null });
@@ -324,7 +325,9 @@
     const st = await readSettings().catch(() => ({}));
     const hasFile = (scene.files || []).length > 0;
     const groups = (scene.groups || []).filter(g => g.scene_index !== 99);
-    const why = isVirtual(scene)
+    const why = needsRename(scene)
+      ? "This movie's file name doesn't end in #<number> yet. Rename it (or keep the name), then the workspace opens the movie's virtual scenes."
+      : isVirtual(scene)
       ? "This is a virtual scene, so the next step is usually finding it in the sources."
       : !hasFile ? "This scene has no file, so it can't be split into virtual scenes."
       : !groups.length ? "This scene isn't in a group, so the workspace treats it as a single scene. To split a full movie into virtual scenes, add the scene to a group (the movie) first."
@@ -332,6 +335,7 @@
     const canVirtual = hasFile && !isVirtual(scene) && groups.length;
     h.content().innerHTML = `
       <div class="sw-start">
+        ${renameBlock(scene)}
         <div class="sw-h">How do you want to process this scene?</div>
         <p class="swp-hint">${esc(why)}</p>
         <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18 and the store sites, then review and apply.</span></button>
@@ -346,6 +350,8 @@
         <label class="swp-item-label sw-start-skip"><input type="checkbox" id="sw-start-skip" ${st.skipStartPage ? "checked" : ""} />
           <span>Do not show this again (start on Search & Scrape; turn it back on in ⚙ Settings)</span></label>
       </div>`;
+    document.getElementById("sw-rename")?.addEventListener("click", () => renameMovieFile(scene));
+    document.getElementById("sw-rename-skip")?.addEventListener("click", () => openMovie(scene));
     document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
     document.getElementById("sw-go-manual").onclick = () => manualTag(sceneId);
     h.content().querySelectorAll(".sw-go-virtual").forEach(b => b.onclick = () => startGroup(sceneId, b.dataset.group));
@@ -533,8 +539,6 @@
             <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
           </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
 
-        ${renameBlock(original, group)}
-
         ${allDone ? `<div class="swp-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
 
         ${!finished ? `
@@ -571,7 +575,6 @@
       renderOverview();
     });
     document.getElementById("sw-jump")?.addEventListener("click", () => seek(jumpTo));
-    document.getElementById("sw-rename")?.addEventListener("click", () => renameMovieFile(original));
     document.getElementById("sw-mark")?.addEventListener("click", () => markEnd(original, group, vs, marks, openStart));
     document.getElementById("sw-last")?.addEventListener("click", () => createLast(original, group, vs, marks, openStart));
     document.getElementById("sw-undo")?.addEventListener("click", () => undoLast(original, vs, marks, group));
@@ -594,15 +597,19 @@
     return `${base.slice(0, m.index).trimEnd()} #${m[2]}${ext}`;
   }
 
-  // Shown on the Virtual Scenes overview only when the movie file ends in a
+  // Shown at the top of the Start page only when the movie file ends in a
   // number the rule would change ("Title 2", "Title v2"); un-numbered movies
   // are left alone. Pre-filled with the cleaned name, editable.
-  // Only the full movie file (scene_index 99 in this group), not a single
-  // scene that happens to be in the movie's group.
-  function renameBlock(original, group) {
-    const f = original.files?.[0];
-    const isMovie = (original.groups || []).some(g => g.group.id === group.id && g.scene_index === 99);
-    if (!f || !isMovie || cleanMovieName(f.basename) === f.basename) return "";
+  // Only the full movie file (scene_index 99 in a group), not a single scene
+  // that happens to be in a movie's group.
+  function needsRename(scene) {
+    const f = scene?.files?.[0];
+    return !!f && (scene.groups || []).some(g => g.scene_index === 99) && cleanMovieName(f.basename) !== f.basename;
+  }
+
+  function renameBlock(scene) {
+    if (!needsRename(scene)) return "";
+    const f = scene.files[0];
     return `
         <div class="sw-rename">
           <div class="sw-sub">Rename the movie file</div>
@@ -612,7 +619,14 @@
             <button class="swp-btn swp-btn-primary swp-btn-xs" id="sw-rename" type="button">Rename</button>
           </div>
           <span class="sw-muted">Now: ${esc(f.basename)}</span>
+          <button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-rename-skip" type="button">Keep this name, open the movie</button>
         </div>`;
+  }
+
+  // After the rename (or "keep this name"): on to the movie's virtual scenes.
+  function openMovie(scene) {
+    const group = groupOfOriginal(scene);
+    if (group) startGroup(scene.id, group.id); else renderStart(scene.id);
   }
 
   async function renameMovieFile(original) {
@@ -635,7 +649,7 @@
       await gql(`mutation($i: MoveFilesInput!) { moveFiles(input: $i) }`,
         { i: { ids: [f.id], destination_folder: folder, destination_basename: name } });
       h.setStatus("Renamed."); setTimeout(() => h.setStatus(""), 1500);
-      renderOverview();
+      openMovie(original);
     } catch (e) { h.setStatus(""); h.setError(`Not renamed: ${e.message}`); }
   }
 

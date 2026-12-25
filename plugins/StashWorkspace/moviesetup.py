@@ -170,6 +170,9 @@ def scrape_data18(ctx, url):
                     out.append(v)
         return out
 
+    if getattr(ctx, "debug_html", False):
+        ctx.debug_out = {"hasBox": bool(soup.find(id="body2div_b")),
+                         "lengthBits": [str(b.parent)[:400] for b in soup.find_all("b") if "Length" in b.get_text()][:8]}
     box = soup.find(id="body2div_b")
     found = (lengths(box) if box else []) or lengths(soup)
     if not found:
@@ -333,6 +336,8 @@ def scrape(ctx, url, movie=None):
     candidate already carries its record. Adds the local studio match."""
     m = movie or scrape_data18(ctx, url)
     m = dict(m)
+    if getattr(ctx, "debug_out", None):
+        m["debug"] = ctx.debug_out
     m["studio"] = find_studio(ctx, m.get("studio_name"))
     m["duplicates"] = duplicate_groups(ctx, m.get("title") or "", m.get("url") or "")
     return m

@@ -44,6 +44,7 @@ def movie_task(mode, args, ctx, arg_json):
     if mode == "movie_search":
         return moviesetup.search(ctx, args.get("query", ""), args.get("url", ""))
     if mode == "movie_scrape":
+        ctx.debug_html = args.get("debug") == "1"
         return moviesetup.scrape(ctx, args.get("url", ""), arg_json("movie", None))
     if mode == "movie_create":
         return moviesetup.create(ctx, args.get("scene_id"), arg_json("movie", {}), args.get("scene_title", ""))

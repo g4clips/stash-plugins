@@ -14,6 +14,15 @@ One workspace for finding and applying scene metadata.
 - **Virtual scenes** (`virtual.js`): clicking a virtual scene's empty player
   opens the original at its start.
 
+## Rename the movie file
+Movie files end in `#<number>` (for example `Heatwave #2.mp4`). When a movie's
+file doesn't yet, the Virtual Scenes overview shows **Rename the movie file**,
+pre-filled with the cleaned name: `Title 2` and `Title v2` become `Title #2`;
+a trailing year (`Title 2019`) is left alone. The name is editable. The file
+is renamed where it is with Stash's own move (same folder, so no copy): it
+stays the same file on the same scene, and Stash refuses if the name is taken.
+Not offered while the file is being moved.
+
 ## Move from inbox to library
 When you complete a scene whose file is in the inbox (`/inbox`), the
 workspace asks where it goes: a folder browser under `/data` with New

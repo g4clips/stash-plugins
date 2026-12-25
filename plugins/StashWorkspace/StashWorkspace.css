@@ -97,3 +97,8 @@ button.sw-choice:hover { border-color: #4c9be8; background: rgba(76,155,232,.1);
 .sw-bar { height: 6px; background: rgba(255,255,255,.1); border-radius: 3px; margin: .3rem 0; overflow: hidden; }
 .sw-bar > div { height: 100%; background: #4c9be8; }
 #sw-moves-btn.sw-moves-bad { border-color: rgba(240,120,120,.7); }
+
+/* Movie file rename (Virtual Scenes overview) */
+.sw-rename { border: 1px dashed rgba(255,255,255,.2); border-radius: 6px; padding: .5rem .6rem; margin-top: .8rem; }
+.sw-rename-row { display: flex; gap: .4rem; align-items: center; margin: .3rem 0; }
+.sw-rename-row input { flex: 1; min-width: 0; }

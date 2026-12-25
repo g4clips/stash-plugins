@@ -533,6 +533,8 @@
             <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
           </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
 
+        ${renameBlock(original)}
+
         ${allDone ? `<div class="swp-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
 
         ${!finished ? `
@@ -569,6 +571,7 @@
       renderOverview();
     });
     document.getElementById("sw-jump")?.addEventListener("click", () => seek(jumpTo));
+    document.getElementById("sw-rename")?.addEventListener("click", () => renameMovieFile(original));
     document.getElementById("sw-mark")?.addEventListener("click", () => markEnd(original, group, vs, marks, openStart));
     document.getElementById("sw-last")?.addEventListener("click", () => createLast(original, group, vs, marks, openStart));
     document.getElementById("sw-undo")?.addEventListener("click", () => undoLast(original, vs, marks, group));
@@ -578,6 +581,59 @@
       try { await setCoverFromFrame(b.dataset.id); h.setStatus("Cover set from the player."); setTimeout(() => h.setStatus(""), 1500); }
       catch (e) { h.setError(e.message); }
     });
+  }
+
+  // ── Movie file name: every movie file ends in "#<number>" ─────────────────
+  // Same rule as the JDownloader mover: "Title 2" / "Title v2" → "Title #2";
+  // a trailing year (1900–2099, no "v") is left alone.
+  function cleanMovieName(name) {
+    const dot = name.lastIndexOf(".");
+    const base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+    const m = /\s+(v\s*)?(\d+)$/i.exec(base);
+    if (!m || (!m[1] && /^(19|20)\d\d$/.test(m[2]))) return name;
+    return `${base.slice(0, m.index).trimEnd()} #${m[2]}${ext}`;
+  }
+  const endsInNumber = name => /#\d+$/.test(name.replace(/\.[^.]+$/, ""));
+
+  // Shown on the Virtual Scenes overview only when the movie file doesn't
+  // end in "#<number>" yet; pre-filled with the cleaned name, editable.
+  function renameBlock(original) {
+    const f = original.files?.[0];
+    if (!f || endsInNumber(f.basename)) return "";
+    return `
+        <div class="sw-rename">
+          <div class="sw-sub">Rename the movie file</div>
+          <p class="swp-hint">Movie files end in <b>#&lt;number&gt;</b>. This renames the file where it is (no copy) and keeps it on this scene.</p>
+          <div class="sw-rename-row">
+            <input type="text" id="sw-rename-name" class="text-input form-control" value="${esc(cleanMovieName(f.basename))}" />
+            <button class="swp-btn swp-btn-primary swp-btn-xs" id="sw-rename" type="button">Rename</button>
+          </div>
+          <span class="sw-muted">Now: ${esc(f.basename)}</span>
+        </div>`;
+  }
+
+  async function renameMovieFile(original) {
+    const h = H();
+    const f = original.files?.[0];
+    const name = (document.getElementById("sw-rename-name")?.value || "").trim();
+    h.setError("");
+    const ext = s => (s.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+    if (!f) return h.setError("This scene has no file.");
+    if (!name || /[\\/:*?"<>|]/.test(name) || name === "." || name === "..") return h.setError('That name has characters a file name can\'t use (\\ / : * ? " < > |).');
+    if (ext(name) !== ext(f.basename)) return h.setError(`Keep the extension ${ext(f.basename)}.`);
+    if (name === f.basename) return h.setError("That's the current name.");
+    await readMoves();
+    if (activeMoves().some(j => j.fileId === String(f.id))) return h.setError("This file is being moved right now. Rename it after the move finishes.");
+    const folder = f.path.slice(0, f.path.length - f.basename.length).replace(/[\\/]$/, "");
+    h.setStatus("Renaming…");
+    try {
+      // Stash's own move: same folder, so a plain rename on disk. It refuses
+      // if the name is taken, and updates the same file on the same scene.
+      await gql(`mutation($i: MoveFilesInput!) { moveFiles(input: $i) }`,
+        { i: { ids: [f.id], destination_folder: folder, destination_basename: name } });
+      h.setStatus("Renamed."); setTimeout(() => h.setStatus(""), 1500);
+      renderOverview();
+    } catch (e) { h.setStatus(""); h.setError(`Not renamed: ${e.message}`); }
   }
 
   // ── Covers: a frame from the player, and marker thumbnails ─────────────────

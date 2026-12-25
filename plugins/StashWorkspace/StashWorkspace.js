@@ -341,12 +341,15 @@
       : `This scene is in ${groups.length === 1 ? "a group" : "groups"} without a data18.com/movies/ URL, so the workspace can't tell whether it's a full movie or one scene.`;
     const canVirtual = hasFile && !isVirtual(scene) && groups.length;
     const noGroup = !(scene.groups || []).length;
+    const inInbox = hasFile && under(scene.files[0].path, (await moveSettings()).inbox);
     const canMovie = hasFile && !isVirtual(scene) && noGroup;
     const notMovie = !!(scene.custom_fields || {})[NOT_MOVIE_FIELD];
     h.content().innerHTML = `
       <div class="sw-start">
         ${renameBlock(scene)}
         <div class="sw-h">How do you want to process this scene?</div>
+        ${inInbox ? `<p class="sw-move-early">📁 This file is in the inbox. <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-now">Move it to the library…</button>
+          <span class="sw-muted">or later, at Complete Scene</span></p>` : ""}
         <p class="swp-hint">${esc(why)}</p>
         ${canMovie && !notMovie ? `
         <div class="sw-choice sw-choice-movie">
@@ -369,6 +372,7 @@
     document.getElementById("sw-rename")?.addEventListener("click", () => renameMovieFile(scene));
     document.getElementById("sw-rename-skip")?.addEventListener("click", () => openMovie(scene));
     document.getElementById("sw-go-movie")?.addEventListener("click", () => renderMovieSetup(sceneId));
+    document.getElementById("sw-move-now")?.addEventListener("click", () => moveNow(sceneId, () => renderStart(sceneId)));
     document.getElementById("sw-not-movie")?.addEventListener("click", () => setNotMovie(sceneId, true));
     document.getElementById("sw-is-movie")?.addEventListener("click", () => setNotMovie(sceneId, false).then(() => renderMovieSetup(sceneId)));
     document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
@@ -1589,7 +1593,12 @@
         </table></div>` : ""}
       <p class="swp-hint">Looks right? <b>Complete Scene</b> marks it done and moves on. <b>Back to tagging</b> reopens the apply screen.</p>`;
     h.setFooter(`<button id="sw-again" class="swp-btn swp-btn-secondary">${opts.review && lastApply?.sceneId !== sceneId ? "← Tagging" : "← Back to tagging"}</button>
+      <button id="sw-move-now2" class="swp-btn swp-btn-secondary" style="display:none" title="Pick the folder and move the file now">📁 Move file…</button>
       <button id="sw-complete2" class="swp-btn swp-btn-primary">Complete Scene →</button>`);
+    manualMoveCandidate(sceneId).then(c => {
+      const b = document.getElementById("sw-move-now2");
+      if (c && b) { b.style.display = ""; b.onclick = () => moveNow(sceneId, () => renderApplied(sceneId, opts)); }
+    }).catch(() => {});
     document.getElementById("sw-again").onclick = () => {
       openTagging(sceneId);
     };
@@ -1675,6 +1684,33 @@
     if (!file || !under(file.path, ms.inbox)) return null;
     const g = (target.groups || [])[0]?.group || null;
     return { scene: target, file, checkTimes, group: g, ms };
+  }
+
+  // "Move it now", from the Start page or the Review screen: the scene's own
+  // file (or, for a virtual scene, its movie's file), whether or not it's done.
+  async function manualMoveCandidate(sceneId) {
+    const ms = await moveSettings();
+    const s = readSession();
+    let target = await loadScene(sceneId);
+    let checkTimes = [];
+    if (s?.mode === "group" && (isVirtual(target) || sceneId === s.originalId)) {
+      if (isVirtual(target)) target = await loadScene(s.originalId);
+      try { checkTimes = (await virtualScenes(s.groupId)).filter(v => !v.substitute).map(v => v.start); } catch (_) {}
+    }
+    const file = (target.files || [])[0];
+    if (!file || !under(file.path, ms.inbox)) return null;
+    const g = (target.groups || []).find(x => x.scene_index === 99)?.group || (target.groups || [])[0]?.group || null;
+    return { scene: target, file, checkTimes, group: g, ms };
+  }
+
+  async function moveNow(sceneId, back) {
+    const h = H();
+    try {
+      const c = await manualMoveCandidate(sceneId);
+      if (!c) { h.setError("This scene's file isn't in the inbox."); return; }
+      await offerMove(c);
+      back();
+    } catch (e) { h.setError(e.message); }
   }
 
   // /data/movies/<Title> (<Year>) for a scene in a movie group.

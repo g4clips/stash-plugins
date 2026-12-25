@@ -52,6 +52,10 @@ stays the same file on the same scene, and Stash refuses if the name is taken.
 Not offered while the file is being moved.
 
 ## Move from inbox to library
+You can also move a file before completing the scene: **Move it to the
+library…** on the Start page, or **📁 Move file…** on the Review screen, opens
+the same folder picker (same safe copy, verify, scan, swap, delete).
+
 When you complete a scene whose file is in the inbox (`/inbox`), the
 workspace asks where it goes: a folder browser under `/data` with New
 folder, pre-filled with `/data/movies/<Title> (<Year>)` for a movie.

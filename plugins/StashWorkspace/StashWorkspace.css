@@ -116,3 +116,5 @@ button.sw-choice:hover { border-color: #4c9be8; background: rgba(76,155,232,.1);
 .sw-mv-facts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .25rem; }
 .sw-mv-syn { font-size: .85rem; opacity: .85; max-height: 8.5em; overflow: auto; margin: .2rem 0 0; }
 .swp-error-inline { color: #f1aeb5; }
+
+.sw-move-early { margin: .2rem 0 .6rem; }

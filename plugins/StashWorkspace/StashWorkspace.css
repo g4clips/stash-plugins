@@ -102,3 +102,17 @@ button.sw-choice:hover { border-color: #4c9be8; background: rgba(76,155,232,.1);
 .sw-rename { border: 1px dashed rgba(255,255,255,.2); border-radius: 6px; padding: .5rem .6rem; margin-top: .8rem; }
 .sw-rename-row { display: flex; gap: .4rem; align-items: center; margin: .3rem 0; }
 .sw-rename-row input { flex: 1; min-width: 0; }
+
+/* Set up movie */
+.sw-choice-movie { display: flex; gap: .5rem; align-items: center; }
+.sw-choice-movie .sw-choice-main { flex: 1; text-align: left; background: none; border: 0; color: inherit; padding: 0; display: flex; flex-direction: column; cursor: pointer; }
+.sw-mv-cand, .sw-mv-dupe { display: flex; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+.sw-mv-cand img, .sw-mv-noimg { width: 46px; height: 64px; object-fit: cover; border-radius: 3px; flex-shrink: 0; background: rgba(255,255,255,.06); }
+.sw-mv-title { flex: 1; min-width: 0; }
+.sw-mv-dupe span { flex: 1; min-width: 0; }
+.sw-mv-good .sw-mv-title b { color: #8fd18f; }
+.sw-mv-preview { display: flex; gap: .7rem; align-items: flex-start; margin: .6rem 0; }
+.sw-mv-cover { width: 120px; border-radius: 4px; flex-shrink: 0; }
+.sw-mv-facts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .25rem; }
+.sw-mv-syn { font-size: .85rem; opacity: .85; max-height: 8.5em; overflow: auto; margin: .2rem 0 0; }
+.swp-error-inline { color: #f1aeb5; }

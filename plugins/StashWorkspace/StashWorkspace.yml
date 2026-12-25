@@ -1,6 +1,6 @@
 name: StashWorkspace
 description: One workspace for finding and applying scene metadata, for single scenes, a page of scenes, or a group's virtual scenes. Sources are separate plugins (StashWorkspace - Data18, - Stash-box, - Store Sites).
-version: "0.12.3"
+version: "0.13.0"
 
 exec:
   - python
@@ -58,8 +58,28 @@ settings:
     displayName: Outbound Proxy URL (optional)
     description: Shared fallback proxy for source plugins that have none of their own.
     type: STRING
+  tpdbApiKey:
+    displayName: ThePornDB API key (Set up movie)
+    description: Used by Set up movie when Data18 has no confident match. Create one at theporndb.net/user/api-tokens.
+    type: STRING
 
 tasks:
+  - name: Movie Search
+    description: Set up movie - finds a title on Data18 (ThePornDB as fallback). Pass 'query' or 'url'.
+    defaultArgs:
+      mode: movie_search
+  - name: Movie Scrape
+    description: Set up movie - the full record of a Data18 movie page. Pass 'url' (or 'movie').
+    defaultArgs:
+      mode: movie_scrape
+  - name: Movie Create
+    description: Set up movie - creates the group and puts the scene in it at index 99. Pass 'scene_id', 'movie'.
+    defaultArgs:
+      mode: movie_create
+  - name: Movie Attach
+    description: Set up movie - puts the scene in an existing group at index 99. Pass 'scene_id', 'group_id'.
+    defaultArgs:
+      mode: movie_attach
   - name: Resolve
     description: Matches a record's performers, studio and tags against local Stash. Pass 'record' (JSON).
     defaultArgs:

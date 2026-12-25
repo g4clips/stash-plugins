@@ -14,6 +14,31 @@ One workspace for finding and applying scene metadata.
 - **Virtual scenes** (`virtual.js`): clicking a virtual scene's empty player
   opens the original at its start.
 
+## Set up movie
+For a scene with a file and no group, the Start page offers **🎞 Set up movie**
+(and **Not a movie**, which stops offering it for that scene). An inbox file
+with no group always opens on the Start page.
+
+1. **Find it.** The title is cleaned from the file name (tags, dots, quality
+   tokens dropped; `Vol. 5` / `v5` / `Part 5` / trailing ` 5` → `#5`) and
+   searched on Data18's live search (`#` stripped for the search). When no
+   Data18 result scores 0.75, ThePornDB is searched too (needs the
+   *ThePornDB API key* setting). Or paste a `data18.com/movies/` address.
+   Existing groups that match (same URL, or name ≥ 0.90) are listed first with
+   **Add this scene to it**.
+2. **Preview.** The movie page is scraped: name (editable), date, length,
+   studio (only matched to an existing studio, never created), synopsis,
+   covers, and the folder the file will go to, `<movies>/<Title> (<Year>)`.
+   No year → you type one for the folder.
+3. **Create group and set up scene.** The group gets name, URL, synopsis,
+   date, duration, front and back cover, studio; the scene goes in it at scene
+   index 99 with title, date, details, URL and studio. Then the workspace
+   continues: rename to `#N` if needed, then Virtual Scenes. Nothing moves
+   until Complete Scene.
+
+Ported from the user's `data18_batch_import.py` / `evil-angel-scrape-group.py`
+(not in the repo). Evil Angel isn't supported here yet.
+
 ## Rename the movie file
 Movie files end in `#<number>` (for example `Heatwave #2.mp4`). When a movie's
 full file (the scene with scene index 99 in the group) ends in a plain number

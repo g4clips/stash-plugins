@@ -6,6 +6,7 @@ Tasks (results through the __stashworkspace_result__ tag):
   duplicates  -> likely duplicate local scenes for a record
   move_*      -> inbox -> library moves (mover.py): browse, mkdir, enqueue,
                  retry, dismiss, status
+  movie_*     -> Set up movie (moviesetup.py): search, scrape, create, attach
 """
 
 import json
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import Ctx, find_duplicate_scenes, get_stash_connection, log, resolve_record, store_result  # noqa: E402
 import mover  # noqa: E402
+import moviesetup  # noqa: E402
 
 
 def move_task(mode, args, ctx, plugin_input, arg_json):
@@ -35,6 +37,18 @@ def move_task(mode, args, ctx, plugin_input, arg_json):
         return mover.dismiss(ctx.gql, args.get("job_id", ""))
     if mode == "move_status":
         return mover.publish(ctx.gql)
+    raise RuntimeError(f"Unknown mode: {mode!r}")
+
+
+def movie_task(mode, args, ctx, arg_json):
+    if mode == "movie_search":
+        return moviesetup.search(ctx, args.get("query", ""), args.get("url", ""))
+    if mode == "movie_scrape":
+        return moviesetup.scrape(ctx, args.get("url", ""), arg_json("movie", None))
+    if mode == "movie_create":
+        return moviesetup.create(ctx, args.get("scene_id"), arg_json("movie", {}), args.get("scene_title", ""))
+    if mode == "movie_attach":
+        return moviesetup.attach(ctx, args.get("scene_id"), args.get("group_id"))
     raise RuntimeError(f"Unknown mode: {mode!r}")
 
 
@@ -60,6 +74,8 @@ def main():
                 arg_json("phashes", []), ctx.stash_url, ctx.api_key,
                 remote_site_id=args.get("remote_site_id") or None, endpoint=args.get("endpoint") or None)
             output = {"duplicates": [d for d in dupes if d["id"] != args.get("scene_id")]}
+        elif mode.startswith("movie_"):
+            output = movie_task(mode, args, ctx, arg_json)
         elif mode.startswith("move_"):
             output = move_task(mode, args, ctx, plugin_input, arg_json)
         else:

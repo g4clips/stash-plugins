@@ -8,7 +8,9 @@ The safe move (approved 2026-12-24, passed a live test on Stash 0.31.1):
   4. metadataScan that one path; Stash adds it as a second file on the SAME
      scene (same fingerprint)
   5. confirm the new file is on the same scene, set it primary
-  6. deleteFiles on the old inbox file (only now is the source removed)
+  6. deleteFiles on the old inbox file (only now is the source removed),
+     then regenerate the sprite and marker previews (shared fingerprint, so
+     Stash deleted them with the inbox file)
 moveFiles is never used for inbox -> library, and the database is never
 edited by hand. On any failure the inbox file stays, the job is "failed"
 with the error, and Retry starts it again from step 1.
@@ -318,6 +320,15 @@ def attach_and_finish(gql, job, save):
     old = next((f for f in files if str(f["id"]) == job["fileId"]), None)
     if old:
         gql("mutation($ids: [ID!]!) { deleteFiles(ids: $ids) }", {"ids": [job["fileId"]]})
+        # Both copies share one fingerprint, so deleting the inbox copy also
+        # deletes the generated sprite and marker previews the new copy uses.
+        # Ask Stash to make them again (queued; the move doesn't wait for it).
+        try:
+            gql("mutation($i: GenerateMetadataInput!) { metadataGenerate(input: $i) }",
+                {"i": {"sceneIDs": [job["sceneId"]], "sprites": True, "markers": True,
+                       "markerScreenshots": True, "overwrite": False}})
+        except Exception as e:
+            job["note"] = f"Moved; regenerating the sprite failed: {e}"
     job["newFileId"] = new["id"]
 
 

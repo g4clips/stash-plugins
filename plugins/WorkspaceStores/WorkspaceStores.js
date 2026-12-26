@@ -121,7 +121,7 @@
       ${(r.stores || []).length ? `<div class="swp-store-list">${r.stores.map((x, i) => `
         <div class="swp-store-row">
           <span class="swp-store-site-badge">${esc(x.label)}</span>
-          <span class="swp-store-name">${esc(x.displayName || "")}${x.sure ? " ✓" : ""} <span class="swp-hint">${Math.round((x.score || 0) * 100)}%</span></span>
+          <span class="swp-store-name">${esc(x.displayName || "")}${x.sure ? " ✓" : ""} <span class="swp-hint">${x.score ? `${Math.round(x.score * 100)}%` : "from search"}</span></span>
           <a class="swp-store-url" href="${esc(x.storeUrl)}" target="_blank" rel="noopener">${esc(x.storeUrl)}</a>
           ${x.known ? `<span class="swp-hint">already known</span>` : `<button class="swp-store-manage-btn wst-add" data-i="${i}">add</button>`}
         </div>`).join("")}</div>`

@@ -143,6 +143,8 @@ def run(plugin_id, sources):
             out = get(args.get("source", "")).scrape(ctx, arg_json("record", {}))
         elif mode == "group_info":
             out = get(args.get("source", "")).group_info(ctx, arg_json("query", {}))
+        elif callable(getattr(get(args.get("source", "")), "task_" + mode, None)):
+            out = getattr(get(args.get("source", "")), "task_" + mode)(ctx, args)
         else:
             raise RuntimeError(f"Unknown mode: {mode!r}")
         result = {"ok": True, "output": out}

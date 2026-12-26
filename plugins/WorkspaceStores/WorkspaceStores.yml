@@ -1,7 +1,7 @@
 # requires: StashWorkspace
 name: StashWorkspace - Store Sites
 description: Store source for StashWorkspace -- iWantClips, ManyVids, Clips4Sale and goddesssnow, with a Known Stores tab.
-version: "0.1.2"
+version: "0.2.0"
 
 exec:
   - python
@@ -38,3 +38,8 @@ tasks:
     description: Used by StashWorkspace.
     defaultArgs:
       mode: group_info
+  - name: Find Stores
+    description: Known Stores - checks the store directories for a performer name. Pass 'name'.
+    defaultArgs:
+      mode: find_stores
+      source: stores

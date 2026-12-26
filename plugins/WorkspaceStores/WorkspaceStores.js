@@ -24,7 +24,27 @@
   const storeIdFieldName = site => ({ iwantclips: "modelUsername", manyvids: "profileId", clips4sale: "studioId" })[site] || "storeId";
 
   let host = null;
+  let sceneId = null;
   const gql = (q, v) => host.gql(q, v);
+
+  // Runs one of this plugin's tasks; the result comes back on its tag.
+  async function runTask(task, args) {
+    const tagName = `__wsrc_${PLUGIN_ID}__`;
+    const a = Object.entries(args).map(([key, v]) => ({ key, value: { str: String(v) } }));
+    const job = (await gql(`mutation R($n: String!, $a: [PluginArgInput!]) { runPluginTask(plugin_id: "${PLUGIN_ID}", task_name: $n, args: $a) }`, { n: task, a })).runPluginTask;
+    for (let i = 0; i < 180; i++) {
+      await new Promise(r => setTimeout(r, 700));
+      const j = (await gql(`query($i: FindJobInput!) { findJob(input: $i) { status description } }`, { i: { id: job } })).findJob;
+      if (!j || j.status === "FINISHED") break;
+      if (j.status === "FAILED") throw new Error(j.description || `${task} failed`);
+    }
+    const t = ((await gql(`query($q: String) { findTags(filter: { q: $q, per_page: 5 }) { tags { id name description } } }`, { q: tagName })).findTags.tags || []).find(x => x.name === tagName);
+    if (!t?.description) throw new Error(`${task} returned nothing. Check Settings → Logs.`);
+    gql(`mutation D($id: ID!) { tagDestroy(input: { id: $id }) }`, { id: t.id }).catch(() => {});
+    const r = JSON.parse(t.description);
+    if (r.ok === false) throw new Error(r.error || `${task} failed`);
+    return r.output;
+  }
 
   async function readConfig() {
     const d = await gql(`{ configuration { plugins } }`);
@@ -53,6 +73,12 @@
           <button id="wst-new" class="swp-store-manage-btn">+ add store</button>
         </div>
         <p class="swp-hint">The store sites source looks up a scene's performer here first.</p>
+        <div class="wst-find">
+          <span class="swp-section-label" style="margin:0">Find a store</span>
+          <div class="swp-row"><input id="wst-find-name" class="swp-input" placeholder="Performer name" />
+            <button id="wst-find-go" class="swp-btn swp-btn-primary">Search</button></div>
+          <div id="wst-find-results"></div>
+        </div>
         ${entries.length === 0 ? `<div class="swp-hint">No stores confirmed yet.</div>` : `
           <div class="swp-store-list">
             ${entries.map(([key, e]) => `
@@ -65,6 +91,12 @@
               </div>`).join("")}
           </div>`}`;
       document.getElementById("wst-new").onclick = () => renderStoreEditor(null);
+      const nameIn = document.getElementById("wst-find-name");
+      document.getElementById("wst-find-go").onclick = () => findStores(nameIn.value);
+      nameIn.onkeydown = e => { if (e.key === "Enter") findStores(nameIn.value); };
+      if (sceneId) gql(`query($id: ID!) { findScene(id: $id) { performers { name gender } } }`, { id: sceneId })
+        .then(d => { const p = (d.findScene?.performers || []).find(x => x.gender !== "MALE") || d.findScene?.performers?.[0]; if (p && !nameIn.value) nameIn.value = p.name; })
+        .catch(() => {});
       host.content().querySelectorAll(".wst-edit").forEach(b => b.onclick = () => renderStoreEditor({ key: b.dataset.key, ...map[b.dataset.key] }));
       host.content().querySelectorAll(".wst-delete").forEach(b => b.onclick = async () => {
         const next = { ...(await readConfig()).performerStoreMap };
@@ -73,6 +105,43 @@
         renderStoreList();
       });
     }).catch(e => host.setError(e.message));
+  }
+
+  async function findStores(name) {
+    const esc = host.esc;
+    const box = document.getElementById("wst-find-results");
+    name = String(name || "").trim();
+    host.setError("");
+    if (!name) { host.setError("Type a performer name to search for."); return; }
+    box.innerHTML = `<p class="swp-hint">Checking the store directories for “${esc(name)}”…</p>`;
+    let r;
+    try { r = await runTask("Find Stores", { name, source: "stores" }); }
+    catch (e) { box.innerHTML = ""; host.setError(e.message); return; }
+    box.innerHTML = `
+      ${(r.stores || []).length ? `<div class="swp-store-list">${r.stores.map((x, i) => `
+        <div class="swp-store-row">
+          <span class="swp-store-site-badge">${esc(x.label)}</span>
+          <span class="swp-store-name">${esc(x.displayName || "")}${x.sure ? " ✓" : ""} <span class="swp-hint">${Math.round((x.score || 0) * 100)}%</span></span>
+          <a class="swp-store-url" href="${esc(x.storeUrl)}" target="_blank" rel="noopener">${esc(x.storeUrl)}</a>
+          ${x.known ? `<span class="swp-hint">already known</span>` : `<button class="swp-store-manage-btn wst-add" data-i="${i}">add</button>`}
+        </div>`).join("")}</div>`
+      : `<p class="swp-hint">No store found for “${esc(r.name)}”.</p>`}
+      ${(r.notes || []).map(n => `<p class="swp-hint">${esc(n)}</p>`).join("")}`;
+    box.querySelectorAll(".wst-add").forEach(b => b.onclick = async () => {
+      const x = r.stores[+b.dataset.i];
+      const entry = { site: x.site, storeUrl: x.storeUrl, displayName: name };
+      for (const f of ["modelUsername", "profileId", "studioId", "storeId"]) if (x[f]) entry[f] = x[f];
+      if (!entry[storeIdFieldName(x.site)] && x.site !== "goddesssnow") {
+        const id = extractStoreIdFromUrl(x.storeUrl, x.site);
+        if (id) entry[storeIdFieldName(x.site)] = id;
+      }
+      const next = { ...(await readConfig()).performerStoreMap };
+      let key = normalize(name);
+      if (next[key] && next[key].storeUrl !== x.storeUrl) key = `${key}-${x.site}`;   // a second site for this performer
+      next[key] = entry;
+      await writeConfig({ performerStoreMap: next });
+      renderStoreList();
+    });
   }
 
   function renderStoreEditor(item) {
@@ -111,6 +180,6 @@
   const timer = setInterval(() => {
     if (!window.StashWorkspacePanel) return;
     clearInterval(timer);
-    window.StashWorkspacePanel.addTab({ id: "known-stores", label: "Known Stores", render: (_sceneId, h) => { host = h; renderStoreList(); } });
+    window.StashWorkspacePanel.addTab({ id: "known-stores", label: "Known Stores", render: (sid, h) => { host = h; sceneId = sid; renderStoreList(); } });
   }, 300);
 })();

@@ -229,3 +229,41 @@ def remember_store(ctx, name, store):
 
 
 
+
+
+def task_find_stores(ctx, args):
+    """Known Stores → Find a store: every store directory checked for a
+    performer name (iWantClips and Clips4Sale sitemaps, Clips4Sale's own
+    search, goddesssnow), whether or not the name is already a known store.
+    Returns every match, best first, for the user to pick and add."""
+    name = (args.get("name") or "").strip()
+    if not name:
+        raise RuntimeError("Type a performer name to search for.")
+    cfg = _config(ctx)
+    proxy = _proxy(ctx, cfg)
+    found, notes = [], []
+    for label, fn in (("iWantClips", lambda: sk.iwc_discover(name, proxy_url=proxy)),
+                      ("Clips4Sale", lambda: sk.c4s_discover(name, proxy_url=proxy)),
+                      ("Goddess Snow", lambda: sk.gs_discover(name))):
+        try:
+            r = fn()
+        except Exception as e:
+            notes.append(f"{label} directory failed: {e}")
+            continue
+        if r.get("match"):
+            found.append({**r["match"], "score": r.get("score") or 1.0, "sure": True})
+        found += [{**x, "sure": False} for x in (r.get("suggestions") or [])]
+    try:
+        found += [{**x, "sure": False} for x in sk.c4s_sitewide_search_suggestions(name, proxy_url=proxy)]
+    except Exception as e:
+        notes.append(f"Clips4Sale search failed: {e}")
+    known = {(e.get("site"), e.get("storeUrl")) for e in (cfg.get("performerStoreMap") or {}).values()}
+    out, seen = [], set()
+    for x in sorted(found, key=lambda x: (not x.get("sure"), -(x.get("score") or 0))):
+        key = (x.get("site"), x.get("storeUrl"))
+        if not x.get("storeUrl") or key in seen:
+            continue
+        seen.add(key)
+        out.append({**x, "label": SITE_LABELS.get(x.get("site"), x.get("site")), "known": key in known})
+    notes.append("ManyVids has no store directory: for a ManyVids store, paste its URL below.")
+    return {"name": name, "stores": out[:25], "notes": notes}

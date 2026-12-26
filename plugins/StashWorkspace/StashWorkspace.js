@@ -251,7 +251,7 @@
   // Start page is switched off).
   async function firstScreen(scene) {
     if (isVirtual(scene)) return () => renderSources(scene.id);
-    if (needsRename(scene)) return () => renderStart(scene.id);   // even with "skip Start page"
+    if (needsRename(scene)) return () => renderRename(scene.id);   // even with "skip Start page"
     const st = await readSettings().catch(() => ({}));
     // An inbox file with no group may be a movie to set up: show Start even when it's switched off.
     const inbox = String(st.raw?.inboxPath || "/inbox").replace(/\/+$/, "") + "/";
@@ -346,7 +346,6 @@
     const canMovie = hasFile && !isVirtual(scene) && noGroup;
     h.content().innerHTML = `
       <div class="sw-start">
-        ${renameBlock(scene)}
         <div class="sw-h">How do you want to process this scene?</div>
         ${inInbox ? `<p class="sw-move-early">📁 This file is in the inbox. <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-now">Move it to the library…</button>
           <span class="sw-muted">or later, at Complete Scene</span></p>` : ""}
@@ -364,8 +363,6 @@
         <label class="swp-item-label sw-start-skip"><input type="checkbox" id="sw-start-skip" ${st.skipStartPage ? "checked" : ""} />
           <span>Do not show this again (start on Search & Scrape; turn it back on in ⚙ Settings)</span></label>
       </div>`;
-    document.getElementById("sw-rename")?.addEventListener("click", () => renameMovieFile(scene));
-    document.getElementById("sw-rename-skip")?.addEventListener("click", () => openMovie(scene));
     document.getElementById("sw-go-movie")?.addEventListener("click", () => renderMovieSetup(sceneId));
     document.getElementById("sw-move-now")?.addEventListener("click", () => moveNow(sceneId, () => renderStart(sceneId)));
     document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
@@ -666,7 +663,7 @@
       </div>`).join("");
     const cands = (r.candidates || []).map((c, i) => `
       <div class="sw-mv-cand ${c.score >= th ? "sw-mv-good" : ""}" data-i="${i}" role="button" tabindex="0">
-        ${c.thumb ? `<span class="sw-mv-thumb"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /><img class="sw-mv-big" src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></span>` : `<span class="sw-mv-noimg"></span>`}
+        ${c.thumb ? `<button type="button" class="sw-mv-thumb" data-src="${esc(c.thumb)}" title="Show the cover"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></button>` : `<span class="sw-mv-noimg"></span>`}
         <span class="sw-mv-title"><b>${esc(c.title)}</b><br><span class="sw-muted">${c.source === "theporndb" ? "ThePornDB" : "Data18"} · match ${pct(c.score)}</span>
           ${c.url ? ` <a href="${esc(c.url)}" target="_blank" rel="noopener">open ↗</a>` : ""}</span>
       </div>`).join("");
@@ -680,8 +677,9 @@
       box.querySelectorAll(".sw-mv-cand").forEach(el => el.classList.toggle("sw-mv-sel", +el.dataset.i === i));
       moviePreview(scene, r.candidates[i]);
     };
+    box.querySelectorAll(".sw-mv-thumb").forEach(b => b.onclick = e => { e.stopPropagation(); showCover(b.dataset.src); });
     box.querySelectorAll(".sw-mv-cand").forEach(el => {
-      el.onclick = e => { if (!e.target.closest("a")) pick(+el.dataset.i); };
+      el.onclick = e => { if (!e.target.closest("a, .sw-mv-thumb")) pick(+el.dataset.i); };
       el.onkeydown = e => { if (e.key === "Enter") pick(+el.dataset.i); };
     });
     box.querySelectorAll(".sw-mv-attach").forEach(b => b.onclick = () => movieAttach(scene, b.dataset.id, b.dataset.name));
@@ -705,7 +703,7 @@
     box.innerHTML = `
       <div class="sw-sub">Selected: ${esc(cand.title)}</div>
       <div class="sw-mv-preview">
-        ${m.front_cover_url ? `<img class="sw-mv-cover" src="${esc(m.front_cover_url)}" alt="" referrerpolicy="no-referrer" />` : ""}
+        ${m.front_cover_url ? `<img class="sw-mv-cover" src="${esc(m.front_cover_url)}" alt="" title="Show the cover" referrerpolicy="no-referrer" />` : ""}
         <div class="sw-mv-facts">
           <label class="sw-field">Group name <input class="sw-input" id="sw-mv-name" value="${esc(m.title || "")}" /></label>
           <div><b>Date:</b> ${esc(m.date || "—")} · <b>Length:</b> ${m.duration_seconds ? fmt(m.duration_seconds) : "—"}</div>
@@ -721,6 +719,7 @@
       ${yearOf(m.date) ? "" : `<label class="sw-field">No year on this movie. Year for the folder <input class="sw-input" id="sw-mv-year" inputmode="numeric" maxlength="4" placeholder="e.g. 2026" /></label>`}
       <p>When you complete the scene, the file is moved to <b id="sw-mv-folder"></b> (created then).</p>
       ${dupeUrl ? `<p class="swp-error-inline">A group with this URL already exists: <a href="/groups/${dupeUrl.id}" target="_blank" rel="noopener">${esc(dupeUrl.name)}</a>. Use “Add this scene to it” instead.</p>` : ""}`;
+    box.querySelector(".sw-mv-cover")?.addEventListener("click", () => showCover(m.front_cover_url));
     const nameEl = document.getElementById("sw-mv-name"), yearEl = document.getElementById("sw-mv-year");
     const folder = () => folderFor(nameEl.value.trim(), yearOf(m.date) || (yearEl?.value || "").trim());
     const upd = () => { document.getElementById("sw-mv-folder").textContent = folder(); };
@@ -742,9 +741,22 @@
             { i: { id: scene.id, custom_fields: { partial: { [FOLDER_FIELD]: folder() } } } });
         }
         h.setStatus(`Created “${out.group.name}”.`); setTimeout(() => h.setStatus(""), 2000);
+        refreshStashPage();
         startFromScene(scene.id);   // rename if needed (Start), else Virtual Scenes
       } catch (e) { h.setStatus(""); h.setError(e.message); moviePreview(scene, cand); }
     });
+  }
+
+  // A cover, whole, over the page; click anywhere (or Esc) to close.
+  function showCover(src) {
+    document.getElementById("sw-cover-view")?.remove();
+    const d = document.createElement("div");
+    d.id = "sw-cover-view";
+    d.innerHTML = `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer" />`;
+    const close = () => { d.remove(); document.removeEventListener("keydown", esc_); };
+    const esc_ = e => { if (e.key === "Escape") close(); };
+    d.onclick = close; document.addEventListener("keydown", esc_);
+    document.body.appendChild(d);
   }
 
   async function movieAttach(scene, groupId, name) {
@@ -752,7 +764,7 @@
     h.setError(""); h.setStatus(`Adding to “${name}”…`); h.setFooter(null);
     try {
       await runTask("Movie Attach", { scene_id: scene.id, group_id: groupId });
-      h.setStatus(""); startFromScene(scene.id);
+      h.setStatus(""); refreshStashPage(); startFromScene(scene.id);
     } catch (e) { h.setStatus(""); h.setError(e.message); }
   }
 
@@ -794,6 +806,24 @@
   }
 
   // After the rename (or "keep this name"): on to the movie's virtual scenes.
+  // The movie's file needs "#N": just the rename, then on to the movie.
+  async function renderRename(sceneId) {
+    const h = H();
+    markTab("start");
+    h.setError(""); h.setStatus(""); h.steps(null); h.setFooter(null);
+    let scene;
+    try { scene = await loadScene(sceneId); } catch (e) { h.setError(e.message); return; }
+    if (!needsRename(scene)) return openMovie(scene);
+    h.content().innerHTML = `<div class="sw-start">${renameBlock(scene)}</div>`;
+    document.getElementById("sw-rename").onclick = () => renameMovieFile(scene);
+    document.getElementById("sw-rename-skip").onclick = () => openMovie(scene);
+  }
+
+  // Have Stash's own page refetch, so the scene shows what we just saved.
+  async function refreshStashPage() {
+    try { await window.PluginApi?.utils?.StashService?.getClient?.()?.refetchQueries({ include: "active" }); } catch (_) {}
+  }
+
   function openMovie(scene) {
     const group = groupOfOriginal(scene);
     if (group) startGroup(scene.id, group.id); else renderStart(scene.id);
@@ -819,6 +849,7 @@
       await gql(`mutation($i: MoveFilesInput!) { moveFiles(input: $i) }`,
         { i: { ids: [f.id], destination_folder: folder, destination_basename: name } });
       h.setStatus("Renamed."); setTimeout(() => h.setStatus(""), 1500);
+      refreshStashPage();
       openMovie(original);
     } catch (e) { h.setStatus(""); h.setError(`Not renamed: ${e.message}`); }
   }

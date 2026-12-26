@@ -25,7 +25,7 @@ An inbox file with no group always opens on the Start page.
    *ThePornDB API key* setting). Or paste a `data18.com/movies/` address.
    Existing groups that match (same URL, or name ≥ 0.90) are listed first with
    **Add this scene to it**.
-2. **Pick and check, on the same page.** Hover a thumbnail for a bigger cover;
+2. **Pick and check, on the same page.** Click a thumbnail to see the whole cover;
    click a match (the best one is picked for you) and it's scraped below: name (editable), date, length,
    studio (only matched to an existing studio, never created), synopsis,
    covers, and the folder the file will go to, `<movies>/<Title> (<Year>)`.
@@ -42,9 +42,8 @@ Ported from the user's `data18_batch_import.py` / `evil-angel-scrape-group.py`
 ## Rename the movie file
 Movie files end in `#<number>` (for example `Heatwave #2.mp4`). When a movie's
 full file (the scene with scene index 99 in the group) ends in a plain number
-(`Title 2`, `Title v2`), the workspace opens on the Start page (even for a
-group, and even with the Start page switched off) with **Rename the movie file**
-on top,
+(`Title 2`, `Title v2`), the workspace opens on its own **Rename the movie file** screen (even for a
+group, and even with the Start page switched off),
 pre-filled with the cleaned name: `Title 2` and `Title v2` become `Title #2`;
 a trailing year (`Title 2019`) is left alone. The name is editable. The file
 is renamed where it is with Stash's own move (same folder, so no copy): it

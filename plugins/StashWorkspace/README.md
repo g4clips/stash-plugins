@@ -94,3 +94,13 @@ call `wsource.run("<PluginId>", [module])`, and add the four
 
 Replaces SuperScrape, Data18StashDB, TaggingWorkspace and Marker Scenes.
 Python: `requests`, `beautifulsoup4`. Optional: TagChips (tag groups/fields).
+
+
+## Duplicates of a single scene
+When a single scene (not a movie's virtual scene) matches an existing one, the
+duplicate card offers: **Copy tags to current**, **Copy tags to current and
+delete duplicate** (optionally its file), **Merge duplicate into current**
+(Stash's merge: files, tags and history move to the current scene; no file is
+deleted) and **Use the duplicate instead** (the current scene's tags go onto
+the duplicate, the current scene is deleted, optionally its file, and you carry
+on with the duplicate). Each asks for confirmation first.

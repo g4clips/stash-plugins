@@ -1491,6 +1491,9 @@
     const scene = saved?.sceneId === sceneId ? saved.scene : null;
     // The group actions: only while processing a virtual scene of a group.
     const inGroup = s?.mode === "group" && sceneId !== s.originalId;
+    // A single scene (not a movie's virtual scene) gets merge / use-the-duplicate instead of Substitute.
+    const single = !inGroup && !(s?.mode === "group");
+    const actions = inGroup || single;
     h.content().innerHTML = `
       <div class="sw-dupes">
         <p class="sw-note">⚠ ${dupes.length === 1 ? "This looks like it may already be in Stash" : `${dupes.length} scenes in Stash look like this one`}:</p>
@@ -1498,21 +1501,23 @@
             ${H().thumb(d.paths?.screenshot ? localUrl(d.paths.screenshot) : "", "sw-card-thumb")}
             <div class="sw-card-info"><div class="sw-card-title"><a href="/scenes/${d.id}" target="_blank" rel="noopener">${esc(d.title || `Scene ${d.id}`)}</a></div>
               <div class="sw-card-sub">${esc(d.matchReason)} · ${esc((d.performers || []).map(p => p.name).join(", "))}${d.date ? ` · ${esc(d.date)}` : ""}</div>
-              ${inGroup ? `<div class="sw-dupe-actions">
+              ${actions ? `<div class="sw-dupe-actions">
                 <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-copy" title="Add this scene's tags to the scene you're processing, then continue to Tagging">Copy tags to current</button>
                 <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-copydel" title="Add its tags to the scene you're processing, then delete this scene">Copy tags to current and delete duplicate</button>
-                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-sub" title="Put this scene in the group in place of the virtual scene, and delete the virtual scene">Substitute current with duplicate</button>
+                ${inGroup ? `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-sub" title="Put this scene in the group in place of the virtual scene, and delete the virtual scene">Substitute current with duplicate</button>` : `
+                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-merge" title="Stash's merge: this scene's files, tags and history move onto the scene you're processing, and this scene is removed">Merge duplicate into current</button>
+                <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-dupe-swap" title="Copy the current scene's tags onto this one, delete the current scene, and continue with this one">Use the duplicate instead</button>`}
               </div>
               <div class="sw-dupe-confirm" style="display:none"></div>` : ""}
             </div></div>`).join("")}
-        <p class="swp-hint">${inGroup ? "Or keep both: <b>Apply anyway</b> makes this its own scene and leaves the duplicate as it is." : "<b>Apply anyway</b> continues and leaves the other scene as it is."}</p>
+        <p class="swp-hint">${inGroup ? "Or keep both: <b>Apply anyway</b> makes this its own scene and leaves the duplicate as it is." : "Or keep both: <b>Apply anyway</b> continues and leaves the other scene as it is."}</p>
       </div>`;
     h.bindThumbs();
     h.setFooter(`<button id="sw-dupe-back" class="swp-btn swp-btn-secondary">← Back</button>
       <button id="sw-dupe-go" class="swp-btn swp-btn-primary">Apply anyway →</button>`);
     document.getElementById("sw-dupe-back").onclick = () => { if (saved) { work = saved; drawSources(); } else renderSources(sceneId); };
     document.getElementById("sw-dupe-go").onclick = () => openApply(sceneId, record, saved);
-    if (!inGroup) return;
+    if (!actions) return;
 
     const card = btn => btn.closest(".sw-dupe");
     const busyRun = async (label, fn) => {
@@ -1544,6 +1549,35 @@
           await gql(`mutation($i: SceneDestroyInput!) { sceneDestroy(input: $i) }`,
             { i: { id: dupId, delete_file: delFile, delete_generated: true } });
           openApply(sceneId, record, saved);
+        }));
+    });
+
+    h.content().querySelectorAll(".sw-dupe-merge").forEach(b => b.onclick = () => {
+      const dupId = card(b).dataset.id;
+      confirmIn(b, `Merge scene ${dupId} into this one? Its files, tags and play history move here and scene ${dupId} is removed. No file is deleted.`,
+        () => busyRun("Merging…", async () => {
+          await gql(`mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }`,
+            { i: { source: [dupId], destination: sceneId, play_history: true, o_history: true } });
+          // A merge removes the source scene's generated images; make this scene's again.
+          gql(`mutation($i: GenerateMetadataInput!) { metadataGenerate(input: $i) }`,
+            { i: { sceneIDs: [sceneId], sprites: true, overwrite: false } }).catch(() => {});
+          openApply(sceneId, record, saved);
+        }));
+    });
+
+    h.content().querySelectorAll(".sw-dupe-swap").forEach(b => b.onclick = () => {
+      const dupId = card(b).dataset.id;
+      confirmIn(b, `Copy this scene's tags onto scene ${dupId}, delete this scene, and continue with ${dupId}?
+        <label class="swp-item-label"><input type="checkbox" class="sw-delfile" /> <span>Also delete this scene's file from disk (otherwise a library scan adds it back)</span></label>`,
+        box => busyRun("Switching to the duplicate…", async () => {
+          await copyTags(sceneId, dupId);
+          const delFile = box.querySelector(".sw-delfile").checked;
+          await gql(`mutation($i: SceneDestroyInput!) { sceneDestroy(input: $i) }`,
+            { i: { id: sceneId, delete_file: delFile, delete_generated: true } });
+          const cur = readSession();
+          if (cur?.mode === "scenes") writeSession({ ...cur, ids: cur.ids.map(x => x === sceneId ? dupId : x) });
+          lastApply = null;
+          openPanel(dupId, () => checkThenApplyNoDupes(dupId, record));
         }));
     });
 

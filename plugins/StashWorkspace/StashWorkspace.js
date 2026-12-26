@@ -677,7 +677,18 @@
       box.querySelectorAll(".sw-mv-cand").forEach(el => el.classList.toggle("sw-mv-sel", +el.dataset.i === i));
       moviePreview(scene, r.candidates[i]);
     };
-    box.querySelectorAll(".sw-mv-thumb").forEach(b => b.onclick = e => { e.stopPropagation(); showCover(b.dataset.src); });
+    box.querySelectorAll(".sw-mv-thumb").forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      const c = r.candidates[+b.closest(".sw-mv-cand").dataset.i];
+      const big = c.movie?.front_cover_url || setupCache.get(c.url)?.front_cover_url;
+      const view = showCover(big || b.dataset.src);
+      if (big || !c.url) return;
+      try {   // search gives a small thumbnail; the movie page has the full cover
+        const m = await runTask("Movie Scrape", { url: c.url });
+        setupCache.set(c.url, m);
+        if (m.front_cover_url && view.isConnected) view.querySelector("img").src = m.front_cover_url;
+      } catch (_) { /* keep the thumbnail */ }
+    });
     box.querySelectorAll(".sw-mv-cand").forEach(el => {
       el.onclick = e => { if (!e.target.closest("a, .sw-mv-thumb")) pick(+el.dataset.i); };
       el.onkeydown = e => { if (e.key === "Enter") pick(+el.dataset.i); };
@@ -691,9 +702,10 @@
     const h = H(); const box = document.getElementById("sw-mv-results");
     h.setError(""); h.setStatus("Reading the movie page…"); h.setFooter(null);
     box.innerHTML = `<p class="swp-hint">Reading “${esc(cand.title)}”…</p>`;
-    let m;
-    try { m = await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url }); }
+    let m = !cand.movie && setupCache.get(cand.url);
+    try { m = m || await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url }); }
     catch (e) { h.setStatus(""); h.setError(e.message); return; }
+    if (!cand.movie && cand.url) setupCache.set(cand.url, m);
     h.setStatus("");
     const ms = await moveSettings();
     const f = scene.files?.[0];
@@ -747,6 +759,8 @@
     });
   }
 
+  const setupCache = new Map();   // Data18 URL -> scraped record (this page visit)
+
   // A cover, whole, over the page; click anywhere (or Esc) to close.
   function showCover(src) {
     document.getElementById("sw-cover-view")?.remove();
@@ -757,6 +771,7 @@
     const esc_ = e => { if (e.key === "Escape") close(); };
     d.onclick = close; document.addEventListener("keydown", esc_);
     document.body.appendChild(d);
+    return d;
   }
 
   async function movieAttach(scene, groupId, name) {

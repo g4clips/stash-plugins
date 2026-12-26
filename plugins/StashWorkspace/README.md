@@ -15,9 +15,8 @@ One workspace for finding and applying scene metadata.
   opens the original at its start.
 
 ## Set up movie
-For a scene with a file and no group, the Start page offers **🎞 Set up movie**
-(and **Not a movie**, which stops offering it for that scene). An inbox file
-with no group always opens on the Start page.
+For a scene with a file and no group, the Start page offers **🎞 Set up movie**.
+An inbox file with no group always opens on the Start page.
 
 1. **Find it.** The title is cleaned from the file name (tags, dots, quality
    tokens dropped; `Vol. 5` / `v5` / `Part 5` / trailing ` 5` → `#5`) and
@@ -26,7 +25,8 @@ with no group always opens on the Start page.
    *ThePornDB API key* setting). Or paste a `data18.com/movies/` address.
    Existing groups that match (same URL, or name ≥ 0.90) are listed first with
    **Add this scene to it**.
-2. **Preview.** The movie page is scraped: name (editable), date, length,
+2. **Pick and check, on the same page.** Hover a thumbnail for a bigger cover;
+   click a match (the best one is picked for you) and it's scraped below: name (editable), date, length,
    studio (only matched to an existing studio, never created), synopsis,
    covers, and the folder the file will go to, `<movies>/<Title> (<Year>)`.
    No year → you type one for the folder.

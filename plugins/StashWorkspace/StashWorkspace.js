@@ -344,7 +344,6 @@
     const noGroup = !(scene.groups || []).length;
     const inInbox = hasFile && under(scene.files[0].path, (await moveSettings()).inbox);
     const canMovie = hasFile && !isVirtual(scene) && noGroup;
-    const notMovie = !!(scene.custom_fields || {})[NOT_MOVIE_FIELD];
     h.content().innerHTML = `
       <div class="sw-start">
         ${renameBlock(scene)}
@@ -352,12 +351,7 @@
         ${inInbox ? `<p class="sw-move-early">📁 This file is in the inbox. <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-now">Move it to the library…</button>
           <span class="sw-muted">or later, at Complete Scene</span></p>` : ""}
         <p class="swp-hint">${esc(why)}</p>
-        ${canMovie && !notMovie ? `
-        <div class="sw-choice sw-choice-movie">
-          <button type="button" class="sw-choice-main" id="sw-go-movie"><b>🎞 Set up movie</b><span>This file is a full movie: find it on Data18, create its group, and put this scene in it.</span></button>
-          <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-not-movie" title="Stop offering Set up movie for this scene">Not a movie</button>
-        </div>` : ""}
-        ${canMovie && notMovie ? `<p class="sw-muted">Marked as not a movie. <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-is-movie">Set it up as a movie after all</button></p>` : ""}
+        ${canMovie ? `<button type="button" class="sw-choice" id="sw-go-movie"><b>🎞 Set up movie</b><span>Find it on Data18, then create its group and add this scene to the group.</span></button>` : ""}
         <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18 and the store sites, then review and apply.</span></button>
         <div class="sw-choice ${canVirtual ? "" : "sw-choice-off"} ${opts.focus === "virtual" ? "sw-choice-focus" : ""}">
           <b>🎬 Create virtual scenes</b>
@@ -374,8 +368,6 @@
     document.getElementById("sw-rename-skip")?.addEventListener("click", () => openMovie(scene));
     document.getElementById("sw-go-movie")?.addEventListener("click", () => renderMovieSetup(sceneId));
     document.getElementById("sw-move-now")?.addEventListener("click", () => moveNow(sceneId, () => renderStart(sceneId)));
-    document.getElementById("sw-not-movie")?.addEventListener("click", () => setNotMovie(sceneId, true));
-    document.getElementById("sw-is-movie")?.addEventListener("click", () => setNotMovie(sceneId, false).then(() => renderMovieSetup(sceneId)));
     document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
     document.getElementById("sw-go-manual").onclick = () => manualTag(sceneId);
     h.content().querySelectorAll(".sw-go-virtual").forEach(b => b.onclick = () => startGroup(sceneId, b.dataset.group));
@@ -614,15 +606,6 @@
   // Search, scrape and create run in Python (moviesetup.py, ported from the
   // user's data18_batch_import.py). Nothing is created until you confirm.
 
-  async function setNotMovie(sceneId, on) {
-    const h = H();
-    try {
-      await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`, { i: { id: sceneId,
-        custom_fields: on ? { partial: { [NOT_MOVIE_FIELD]: "true" } } : { remove: [NOT_MOVIE_FIELD] } } });
-      if (on) renderStart(sceneId);
-    } catch (e) { h.setError(e.message); }
-  }
-
   // Same cleanup as the script: drop [tags]/(tags), dots/underscores, quality
   // tokens; then "Vol. 5" / "v5" / "Part 5" / trailing " 5" -> "#5".
   function movieTitleFromFile(name) {
@@ -655,6 +638,7 @@
         <label class="sw-field">…or paste a data18.com/movies/ address
           <div class="sw-rename-row"><input class="sw-input" id="sw-mv-url" placeholder="https://www.data18.com/movies/…" value="${esc(opts.url || "")}" />
           <button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-mv-go" type="button">Use this</button></div></label>
+        <div id="sw-mv-list"></div>
         <div id="sw-mv-results"></div>
         <p><button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-mv-back" type="button">‹ Back to Start</button></p>
       </div>`;
@@ -667,9 +651,9 @@
   }
 
   async function movieSearch(scene, args) {
-    const h = H(); const box = document.getElementById("sw-mv-results");
+    const h = H(); const box = document.getElementById("sw-mv-list");
     h.setError(""); h.setStatus(args.url ? "Reading Data18…" : "Searching…");
-    box.innerHTML = "";
+    box.innerHTML = ""; document.getElementById("sw-mv-results").innerHTML = ""; h.setFooter(null);
     let r;
     try { r = await runTask("Movie Search", { query: args.query || "", url: args.url || "" }); }
     catch (e) { h.setStatus(""); h.setError(e.message); return; }
@@ -681,27 +665,34 @@
         <button class="swp-btn swp-btn-primary swp-btn-xs sw-mv-attach" data-id="${g.id}" data-name="${esc(g.name)}" type="button">Add this scene to it</button>
       </div>`).join("");
     const cands = (r.candidates || []).map((c, i) => `
-      <div class="sw-mv-cand ${c.score >= th ? "sw-mv-good" : ""}">
-        ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : `<span class="sw-mv-noimg"></span>`}
+      <div class="sw-mv-cand ${c.score >= th ? "sw-mv-good" : ""}" data-i="${i}" role="button" tabindex="0">
+        ${c.thumb ? `<span class="sw-mv-thumb"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /><img class="sw-mv-big" src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></span>` : `<span class="sw-mv-noimg"></span>`}
         <span class="sw-mv-title"><b>${esc(c.title)}</b><br><span class="sw-muted">${c.source === "theporndb" ? "ThePornDB" : "Data18"} · match ${pct(c.score)}</span>
           ${c.url ? ` <a href="${esc(c.url)}" target="_blank" rel="noopener">open ↗</a>` : ""}</span>
-        <button class="swp-btn ${i === 0 && c.score >= th ? "swp-btn-primary" : "swp-btn-secondary"} swp-btn-xs sw-mv-pick" data-i="${i}" type="button">Preview</button>
       </div>`).join("");
     const best = r.candidates?.[0];
     box.innerHTML = `
       ${(r.notes || []).map(n => `<p class="sw-muted">${esc(n)}</p>`).join("")}
       ${dupes ? `<div class="sw-sub">Already in your Stash</div>${dupes}` : ""}
-      <div class="sw-sub">Matches${best && best.score >= th ? "" : ` <span class="sw-muted">· none scores ${pct(th)}; check carefully</span>`}</div>
+      <div class="sw-sub">Matches <span class="sw-muted">· click one to see it below${best && best.score >= th ? "" : `; none scores ${pct(th)}, check carefully`}</span></div>
       ${cands || `<p class="sw-muted">Nothing found for “${esc(r.query)}”. Edit the title and search again, or paste a Data18 address.</p>`}`;
-    box.querySelectorAll(".sw-mv-pick").forEach(b => b.onclick = () => moviePreview(scene, r.candidates[+b.dataset.i]));
+    const pick = i => {
+      box.querySelectorAll(".sw-mv-cand").forEach(el => el.classList.toggle("sw-mv-sel", +el.dataset.i === i));
+      moviePreview(scene, r.candidates[i]);
+    };
+    box.querySelectorAll(".sw-mv-cand").forEach(el => {
+      el.onclick = e => { if (!e.target.closest("a")) pick(+el.dataset.i); };
+      el.onkeydown = e => { if (e.key === "Enter") pick(+el.dataset.i); };
+    });
     box.querySelectorAll(".sw-mv-attach").forEach(b => b.onclick = () => movieAttach(scene, b.dataset.id, b.dataset.name));
-    // A single confident Data18 hit (or a pasted URL) goes straight to the preview.
-    if (args.url && best) moviePreview(scene, best);
+    // The best match (or a pasted URL) is shown straight away.
+    if (best && (args.url || best.score >= th)) pick(0);
   }
 
   async function moviePreview(scene, cand) {
     const h = H(); const box = document.getElementById("sw-mv-results");
-    h.setError(""); h.setStatus("Reading the movie page…");
+    h.setError(""); h.setStatus("Reading the movie page…"); h.setFooter(null);
+    box.innerHTML = `<p class="swp-hint">Reading “${esc(cand.title)}”…</p>`;
     let m;
     try { m = await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url }); }
     catch (e) { h.setStatus(""); h.setError(e.message); return; }
@@ -712,6 +703,7 @@
     const folderFor = (title, year) => `${ms.movies}/${stripName(title)}${year ? ` (${year})` : ""}`;
     const dupeUrl = (m.duplicates || []).find(g => g.why === "same URL");
     box.innerHTML = `
+      <div class="sw-sub">Selected: ${esc(cand.title)}</div>
       <div class="sw-mv-preview">
         ${m.front_cover_url ? `<img class="sw-mv-cover" src="${esc(m.front_cover_url)}" alt="" referrerpolicy="no-referrer" />` : ""}
         <div class="sw-mv-facts">

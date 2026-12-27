@@ -50,7 +50,19 @@
     document.querySelectorAll(".swp-thumb-wrap[data-full]").forEach(wrap => {
       wrap.addEventListener("mouseenter", () => showHoverPreview(wrap));
       wrap.addEventListener("mouseleave", hideHoverPreview);
+      wrap.addEventListener("pointerdown", hideHoverPreview);
     });
+    // A click can redraw the list and remove the thumbnail under the mouse,
+    // so its mouseleave never fires and the preview would stay up. Hide it
+    // whenever the pointer isn't over a thumbnail, and on scroll.
+    if (!bindThumbHovers.guard) {
+      bindThumbHovers.guard = true;
+      document.addEventListener("mousemove", e => {
+        const p = document.getElementById("swp-hover-preview");
+        if (p && p.style.display === "block" && !e.target.closest?.(".swp-thumb-wrap[data-full]")) hideHoverPreview();
+      }, { passive: true });
+      document.addEventListener("scroll", hideHoverPreview, { passive: true, capture: true });
+    }
   }
 
   function showHoverPreview(wrapEl) {

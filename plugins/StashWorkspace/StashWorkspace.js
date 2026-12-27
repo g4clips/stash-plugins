@@ -1825,6 +1825,26 @@
     } catch (e) { h.setError(e.message); }
   }
 
+  // The last 5 folders picked for scenes that aren't movies (plugin setting
+  // recentMoveFolders, newest first), offered as shortcuts in the folder picker.
+  const RECENT_MAX = 5;
+  async function recentFolders() {
+    try {
+      const raw = (await readSettings()).raw.recentMoveFolders;
+      const list = Array.isArray(raw) ? raw : JSON.parse(raw || "[]");
+      return list.filter(x => typeof x === "string" && x).slice(0, RECENT_MAX);
+    } catch (_) { return []; }
+  }
+  async function rememberFolder(dir) {
+    try {
+      dir = String(dir).replace(/\/+$/, "");
+      const list = [dir, ...(await recentFolders()).filter(x => x !== dir)].slice(0, RECENT_MAX);
+      const cur = (await readSettings()).raw;
+      await gql(`mutation C($id: ID!, $input: Map!) { configurePlugin(plugin_id: $id, input: $input) }`,
+        { id: PLUGIN_ID, input: { ...cur, recentMoveFolders: JSON.stringify(list) } });
+    } catch (_) { /* a shortcut list; never block the move */ }
+  }
+
   // /data/movies/<Title> (<Year>) for a scene in a movie group.
   async function suggestedFolder(c) {
     const chosen = (c.scene?.custom_fields || {})[FOLDER_FIELD];
@@ -1843,6 +1863,7 @@
       const h = H();
       markTab(null);
       let path = await suggestedFolder(c);
+      const recent = c.group ? [] : await recentFolders();
       const done = v => { h.setFooter(null); resolve(v); };
       const draw = async () => {
         h.setError("");
@@ -1859,6 +1880,8 @@
           <div class="sw-move">
             <div class="sw-h">${opts.pick ? "Where does this file go?" : "Move to the library"}</div>
             <p class="swp-hint"><b>${esc(c.file.basename)}</b> (${gb(c.file.size)}) is in the inbox.${c.checkTimes.length ? ` It's the movie for ${c.checkTimes.length} virtual scenes, which are all complete; their links keep working after the move.` : ""} Pick its folder:</p>
+            ${recent.length ? `<div class="sw-recent"><span class="sw-muted">Recent:</span>
+              ${recent.map(r => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-recent-dir" data-p="${esc(r)}" title="${esc(r)}">📁 ${esc(r.replace(/^\/data\//, ""))}</button>`).join("")}</div>` : ""}
             <div class="sw-move-path"><input class="sw-input" id="sw-move-path" value="${esc(path)}" />
               <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-go">Go</button></div>
             <div class="sw-crumbs">/${crumbs.join(" / ")}</div>
@@ -1872,7 +1895,7 @@
               <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-mkdir" ${b.exists ? "" : "disabled"}>New folder</button></div>
             <p class="swp-hint">${opts.pick ? "Nothing moves yet: the folder shows on Review, and the file is moved when you click Complete Scene." : "It's copied in the background and checked before the inbox file is removed; you can keep working or leave this page."}</p>
           </div>`;
-        h.content().querySelectorAll(".sw-dir, .sw-crumb").forEach(el => el.onclick = e => { e.preventDefault(); path = el.dataset.p; draw(); });
+        h.content().querySelectorAll(".sw-dir, .sw-crumb, .sw-recent-dir").forEach(el => el.onclick = e => { e.preventDefault(); path = el.dataset.p; draw(); });
         document.getElementById("sw-move-go").onclick = () => { path = document.getElementById("sw-move-path").value.trim(); draw(); };
         document.getElementById("sw-move-mkdir").onclick = async () => {
           const name = document.getElementById("sw-move-newname").value;
@@ -1888,6 +1911,7 @@
         };
         document.getElementById("sw-move-ok").onclick = async () => {
           const dest = document.getElementById("sw-move-path").value.trim() || path;
+          if (!c.group) rememberFolder(dest);
           if (opts.pick) { try { await savePick(dest); done(dest); } catch (e) { h.setError(e.message); } return; }
           try {
             setBusy(true);

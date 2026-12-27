@@ -51,6 +51,9 @@ stays the same file on the same scene, and Stash refuses if the name is taken.
 Not offered while the file is being moved.
 
 ## Move from inbox to library
+**Recent folders:** for a scene that isn't a movie, the picker shows the last 5
+folders you picked as one-click shortcuts (plugin setting `recentMoveFolders`).
+
 **Before Review:** after Apply, a scene whose own file is in the inbox asks
 where the file goes (or Leave in inbox). Nothing moves yet; Review shows the
 folder in a **File** row (with Change folder…), and Complete Scene queues the

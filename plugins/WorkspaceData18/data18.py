@@ -254,7 +254,7 @@ def group_info(ctx, query):
 def search(ctx, query):
     """Scene URL wins (pasted, or already on the scene); otherwise the
     group's movie page, picking the scene by index."""
-    url = query.get("data18_scene_url") or scene_url_from(query.get("urls"))
+    url = query.get("scene_url") or query.get("data18_scene_url") or scene_url_from(query.get("urls"))
     group_id = query.get("group_id")
     if not url:
         movie_url = query.get("movie_url") or movie_url_from(query.get("group_urls"))

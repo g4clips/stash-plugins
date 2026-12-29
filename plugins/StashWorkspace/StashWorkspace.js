@@ -130,7 +130,20 @@
 
   const isDone = s => !!(s?.custom_fields || {})[DONE_FIELD];
   const isVirtual = s => (s.files || []).length === 0 && (s.urls || []).some(u => VIRTUAL_URL.test(u));
-  const movieUrlOf = g => (g?.urls || []).find(u => u.includes("data18.com/movies/")) || null;
+  // The movie sites a group can have a URL for. Order = who leads: Data18
+  // (real start times, fills the main fields) before AEBN (scene lengths).
+  // id = the source plugin's source id.
+  const MOVIE_SITES = [
+    { id: "data18", label: "Data18", movie: /data18\.com\/movies\//, scene: /data18\.com\/scenes\//, scenePlaceholder: "data18.com/scenes/… URL" },
+    { id: "aebn", label: "AEBN", movie: /aebn\.com\/straight\/movies\//, scene: /aebn\.com\/straight\/movies\/\d+[^#]*#scene-\d+/, scenePlaceholder: "straight.aebn.com/…#scene-… URL" },
+  ];
+  const siteById = id => MOVIE_SITES.find(s => s.id === id);
+  const siteOfUrl = u => MOVIE_SITES.find(s => s.movie.test(u || ""));
+  const siteRank = id => { const i = MOVIE_SITES.findIndex(s => s.id === id); return i < 0 ? MOVIE_SITES.length : i; };
+  const movieUrlFor = (g, siteId) => { const s = siteById(siteId); return s ? (g?.urls || []).find(u => s.movie.test(u)) || null : null; };
+  const sceneUrlFor = (urls, siteId) => { const s = siteById(siteId); return s ? (urls || []).find(u => s.scene.test(u)) || null : null; };
+  const movieUrlOf = g => { for (const s of MOVIE_SITES) { const u = movieUrlFor(g, s.id); if (u) return u; } return null; };
+  const movieSourceLabel = s => ({ data18: "Data18", aebn: "AEBN", theporndb: "ThePornDB" })[s] || s;
 
   // A group's original: a scene with a file, in a group that has a movie URL
   // or where it already sits at index 99.
@@ -339,7 +352,7 @@
       : !hasFile ? "This scene has no file, so it can't be split into virtual scenes."
       : !(scene.groups || []).length && hasFile ? "This scene isn't in a group. If its file is a full movie, use Set up movie; otherwise it's processed as a single scene."
       : !groups.length ? "This scene isn't in a group, so the workspace treats it as a single scene. To split a full movie into virtual scenes, add the scene to a group (the movie) first."
-      : `This scene is in ${groups.length === 1 ? "a group" : "groups"} without a data18.com/movies/ URL, so the workspace can't tell whether it's a full movie or one scene.`;
+      : `This scene is in ${groups.length === 1 ? "a group" : "groups"} without a Data18 or AEBN movie URL, so the workspace can't tell whether it's a full movie or one scene.`;
     const canVirtual = hasFile && !isVirtual(scene) && groups.length;
     const noGroup = !(scene.groups || []).length;
     const inInbox = hasFile && under(scene.files[0].path, (await moveSettings()).inbox);
@@ -350,14 +363,14 @@
         ${inInbox ? `<p class="sw-move-early">📁 This file is in the inbox. <button type="button" class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-move-now">Move it to the library…</button>
           <span class="sw-muted">or later, at Complete Scene</span></p>` : ""}
         <p class="swp-hint">${esc(why)}</p>
-        ${canMovie ? `<button type="button" class="sw-choice" id="sw-go-movie"><b>🎞 Set up movie</b><span>Find it on Data18, then create its group and add this scene to the group.</span></button>` : ""}
-        <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18 and the store sites, then review and apply.</span></button>
+        ${canMovie ? `<button type="button" class="sw-choice" id="sw-go-movie"><b>🎞 Set up movie</b><span>Find it on Data18 or AEBN, then create its group and add this scene to the group.</span></button>` : ""}
+        <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18, AEBN and the store sites, then review and apply.</span></button>
         <div class="sw-choice ${canVirtual ? "" : "sw-choice-off"} ${opts.focus === "virtual" ? "sw-choice-focus" : ""}">
           <b>🎬 Create virtual scenes</b>
           <span>${canVirtual ? "This file is a full movie: split it into one virtual scene per scene."
             : isVirtual(scene) ? "Not available for a virtual scene." : !hasFile ? "Needs a scene with a file." : "Add the scene to a group (the movie) first."}</span>
           ${canVirtual ? `<div class="sw-choice-groups">${groups.map(g => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-go-virtual" data-group="${g.group.id}">in “${esc(g.group.name)}”</button>`).join("")}</div>
-            <span class="sw-muted">Tip: add the group's data18.com/movies/ URL to get Data18's scene list and times; without it you mark the scenes by hand.</span>` : ""}
+            <span class="sw-muted">Tip: add the group's Data18 or AEBN movie URL to get its scene list and times; without it you mark the scenes by hand.</span>` : ""}
         </div>
         <button type="button" class="sw-choice" id="sw-go-manual"><b>✏️ Tag manually</b><span>Go straight to tagging with what the scene has now.</span></button>
         <label class="swp-item-label sw-start-skip"><input type="checkbox" id="sw-start-skip" ${st.skipStartPage ? "checked" : ""} />
@@ -443,15 +456,31 @@
   }
 
   let movieCache = {};
-  async function groupMovie(group, refresh = false) {
-    const url = movieUrlOf(group);
-    if (!url) return null;
-    if (!refresh && movieCache[group.id]) return movieCache[group.id];
-    const src = (await availableSources()).find(x => x.role === "group" && x.available);
-    if (!src) throw new Error("Install the \"StashWorkspace - Data18\" plugin to read this movie's scenes.");
-    const m = await runTask("Workspace Group Info", { source: src.id, query: { movie_url: url, group_id: group.id, refresh } }, src.plugin);
-    movieCache[group.id] = m;
-    return m;
+  // The group's movie from the first of its sites that gives start times:
+  // Data18's, else AEBN's (its scene lengths added up, so `estimated`).
+  // siteId limits it to one site.
+  async function groupMovie(group, refresh = false, siteId = null) {
+    const sites = MOVIE_SITES.filter(s => (!siteId || s.id === siteId) && movieUrlFor(group, s.id));
+    if (!sites.length) return null;
+    const srcs = await availableSources();
+    const timed = m => (m.scenes || []).some(s => s.startSeconds != null);
+    let untimed = null, firstErr = null;
+    for (const site of sites) {
+      const key = `${group.id}:${site.id}`;
+      let m = !refresh && movieCache[key];
+      if (!m) {
+        const src = srcs.find(x => x.id === site.id && x.role === "group" && x.available);
+        if (!src) { firstErr = firstErr || new Error(`Install the "StashWorkspace - ${site.label}" plugin to read this movie's scenes.`); continue; }
+        try {
+          const out = await runTask("Workspace Group Info", { source: src.id, query: { movie_url: movieUrlFor(group, site.id), group_urls: group.urls || [], group_id: group.id, refresh } }, src.plugin);
+          m = movieCache[key] = { ...out, sourceLabel: site.label };
+        } catch (e) { firstErr = firstErr || e; continue; }
+      }
+      if (sites.length === 1 || timed(m)) return m;
+      untimed = untimed || m;
+    }
+    if (untimed) return untimed;
+    throw firstErr;
   }
 
   let timeTicker = null;
@@ -470,7 +499,7 @@
       const group = original.groups.find(g => g.group.id === s.groupId).group;
       const vs = await virtualScenes(s.groupId);
       const marks = await boundaryMarks(original.id);
-      h.setStatus(vs.length ? "" : "Reading Data18…");
+      h.setStatus(vs.length ? "" : "Reading the movie…");
       let movie = null, movieErr = "";
       try { movie = await groupMovie(group); } catch (e) { movieErr = e.message; }
       h.setStatus("");
@@ -503,6 +532,7 @@
     const h = H();
     const fileDur = original.files?.[0]?.duration ?? null;
     const d18 = movie?.scenes || [];
+    const est = !!movie?.estimated, lbl = movie?.sourceLabel || "Data18", tilde = est ? "≈" : "";
     const done = vs.filter(isDone).length;
     const n = vs.length + 1;                       // the scene being marked
     // A scene ends at the next virtual scene or the next mark, whichever is first.
@@ -522,7 +552,7 @@
     const d18Rows = d18.map(x => {
       const v = vs.find(y => y.index === x.sceneIndex);
       const state = v ? (isDone(v) ? `<span class="sw-ok">✓ complete</span>` : `<span class="sw-todo">created</span>`) : `<span class="sw-muted">not created</span>`;
-      return `<tr><td>${x.sceneIndex}</td><td title="${esc(x.lengthText)}">${x.startSeconds != null ? `${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : esc(x.lengthText || fmt(x.lengthSeconds))}</td><td>${esc(x.performers.join(", "))}</td><td>${state}</td></tr>`;
+      return `<tr><td>${x.sceneIndex}</td><td title="${esc(x.lengthText)}">${x.startSeconds != null ? `${tilde}${fmt(x.startSeconds)}–${tilde}${fmt(x.endSeconds)}` : esc(x.lengthText || fmt(x.lengthSeconds))}</td><td>${esc(x.performers.join(", "))}</td><td>${state}</td></tr>`;
     }).join("");
 
     const vsRows = vs.map(v => `
@@ -546,11 +576,11 @@
         <div class="sw-h">${esc(group.name)} <span class="sw-muted">· file ${fmt(fileDur)}</span></div>
         ${movie ? `
           <div class="sw-d18">
-            <div class="sw-d18-sum"><b>Data18:</b> ${d18.length} scenes · ${fmt(movie.totalSeconds)} total
+            <div class="sw-d18-sum"><b>${esc(lbl)}:</b> ${d18.length} scenes · ${fmt(movie.totalSeconds)} total${est ? ` <span class="sw-muted" title="${esc(lbl)} gives no start times: each scene's start is the earlier scenes' lengths added up">· times are estimates</span>` : ""}
               ${movie.fromCache ? `<button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-d18-refresh" type="button">Refresh</button>` : ""}
               <a href="${esc(movie.movieUrl)}" target="_blank" rel="noopener">open ↗</a></div>
             <table class="sw-table"><thead><tr><th>#</th><th>Time</th><th>Performers</th><th></th></tr></thead><tbody>${d18Rows}</tbody></table>
-          </div>` : `<div class="sw-muted">${movieErr ? `Data18: ${esc(movieErr)}` : "This group has no data18.com/movies/ URL."}</div>`}
+          </div>` : `<div class="sw-muted">${movieErr ? esc(movieErr) : "This group has no Data18 or AEBN movie URL."}</div>`}
 
         ${allDone ? `<div class="swp-success sw-alldone">🎉 All ${vs.length} virtual scenes are complete. You're done with this group.</div>` : ""}
 
@@ -562,10 +592,10 @@
             <div class="sw-create-btns">
               <button class="swp-btn swp-btn-primary" id="sw-last" type="button">Create Scene ${n} (${fmt(openStart)} – end)</button>
             </div>` : `
-            <p class="swp-hint">Scrub to where scene ${n} ends, then click <b>Mark end of scene ${n}</b>. That creates Scene ${n} and starts Scene ${n + 1} at that time.${cur18?.endSeconds != null && next18 ? ` Data18 says scene ${n} ends at ${fmt(cur18.endSeconds)} and scene ${n + 1} starts at ${fmt(next18.startSeconds)}.` : ""}</p>
+            <p class="swp-hint">Scrub to where scene ${n} ends, then click <b>Mark end of scene ${n}</b>. That creates Scene ${n} and starts Scene ${n + 1} at that time.${cur18?.endSeconds != null && next18 ? ` ${est ? `${esc(lbl)}'s scene lengths put scene ${n}'s end at about ${fmt(cur18.endSeconds)} and scene ${n + 1}'s start at about ${fmt(next18.startSeconds)}; check them against the video.` : `${esc(lbl)} says scene ${n} ends at ${fmt(cur18.endSeconds)} and scene ${n + 1} starts at ${fmt(next18.startSeconds)}.`}` : ""}</p>
             <p class="swp-hint">Player: <b id="sw-now">${fmt(playerTime())}</b></p>
             <div class="sw-create-btns">
-              ${jumpTo != null ? `<button class="swp-btn swp-btn-secondary" id="sw-jump" type="button">Jump to scene ${n + 1}'s start (${fmt(jumpTo)})</button>` : ""}
+              ${jumpTo != null ? `<button class="swp-btn swp-btn-secondary" id="sw-jump" type="button">Jump to scene ${n + 1}'s ${est ? "estimated " : ""}start (${tilde}${fmt(jumpTo)})</button>` : ""}
               <button class="swp-btn swp-btn-primary" id="sw-mark" type="button">Mark end of scene ${n}</button>
               <button class="swp-btn swp-btn-secondary" id="sw-last" type="button" title="Scene ${n} runs to the end of the file">🏁 Scene ${n} is the last scene</button>
             </div>`}
@@ -629,11 +659,11 @@
       <div class="sw-movie">
         <div class="sw-h">🎞 Set up movie</div>
         <p class="swp-hint">File: <b>${esc(f?.basename || "")}</b></p>
-        <label class="sw-field">Search Data18 for
+        <label class="sw-field">Search Data18 and AEBN for
           <div class="sw-rename-row"><input class="sw-input" id="sw-mv-q" value="${esc(q)}" />
           <button class="swp-btn swp-btn-primary swp-btn-xs" id="sw-mv-search" type="button">Search</button></div></label>
-        <label class="sw-field">…or paste a data18.com/movies/ address
-          <div class="sw-rename-row"><input class="sw-input" id="sw-mv-url" placeholder="https://www.data18.com/movies/…" value="${esc(opts.url || "")}" />
+        <label class="sw-field">…or paste a Data18 or AEBN movie address
+          <div class="sw-rename-row"><input class="sw-input" id="sw-mv-url" placeholder="https://www.data18.com/movies/… or https://straight.aebn.com/straight/movies/…" value="${esc(opts.url || "")}" />
           <button class="swp-btn swp-btn-secondary swp-btn-xs" id="sw-mv-go" type="button">Use this</button></div></label>
         <div id="sw-mv-list"></div>
         <div id="sw-mv-results"></div>
@@ -649,7 +679,7 @@
 
   async function movieSearch(scene, args) {
     const h = H(); const box = document.getElementById("sw-mv-list");
-    h.setError(""); h.setStatus(args.url ? "Reading Data18…" : "Searching…");
+    h.setError(""); h.setStatus(args.url ? "Reading the movie page…" : "Searching…");
     box.innerHTML = ""; document.getElementById("sw-mv-results").innerHTML = ""; h.setFooter(null);
     let r;
     try { r = await runTask("Movie Search", { query: args.query || "", url: args.url || "" }); }
@@ -664,7 +694,7 @@
     const cands = (r.candidates || []).map((c, i) => `
       <div class="sw-mv-cand ${c.score >= th ? "sw-mv-good" : ""}" data-i="${i}" role="button" tabindex="0">
         ${c.thumb ? `<button type="button" class="sw-mv-thumb" data-src="${esc(c.thumb)}" title="Show the cover"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></button>` : `<span class="sw-mv-noimg"></span>`}
-        <span class="sw-mv-title"><b>${esc(c.title)}</b><br><span class="sw-muted">${c.source === "theporndb" ? "ThePornDB" : "Data18"} · match ${pct(c.score)}</span>
+        <span class="sw-mv-title"><b>${esc(c.title)}</b><br><span class="sw-muted">${movieSourceLabel(c.source)} · match ${pct(c.score)}${c.also ? ` · also on ${movieSourceLabel(c.also.source)} (both URLs are saved)` : ""}</span>
           ${c.url ? ` <a href="${esc(c.url)}" target="_blank" rel="noopener">open ↗</a>` : ""}</span>
       </div>`).join("");
     const best = r.candidates?.[0];
@@ -672,7 +702,7 @@
       ${(r.notes || []).map(n => `<p class="sw-muted">${esc(n)}</p>`).join("")}
       ${dupes ? `<div class="sw-sub">Already in your Stash</div>${dupes}` : ""}
       <div class="sw-sub">Matches <span class="sw-muted">· click one to see it below${best && best.score >= th ? "" : `; none scores ${pct(th)}, check carefully`}</span></div>
-      ${cands || `<p class="sw-muted">Nothing found for “${esc(r.query)}”. Edit the title and search again, or paste a Data18 address.</p>`}`;
+      ${cands || `<p class="sw-muted">Nothing found for “${esc(r.query)}”. Edit the title and search again, or paste a Data18 or AEBN address.</p>`}`;
     const pick = i => {
       box.querySelectorAll(".sw-mv-cand").forEach(el => el.classList.toggle("sw-mv-sel", +el.dataset.i === i));
       moviePreview(scene, r.candidates[i]);
@@ -702,10 +732,11 @@
     const h = H(); const box = document.getElementById("sw-mv-results");
     h.setError(""); h.setStatus("Reading the movie page…"); h.setFooter(null);
     box.innerHTML = `<p class="swp-hint">Reading “${esc(cand.title)}”…</p>`;
-    let m = !cand.movie && setupCache.get(cand.url);
-    try { m = m || await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url }); }
+    const cacheKey = cand.url + (cand.also ? `|${cand.also.url}` : "");
+    let m = !cand.movie && setupCache.get(cacheKey);
+    try { m = m || await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url, ...(cand.also ? { also: cand.also } : {}) }); }
     catch (e) { h.setStatus(""); h.setError(e.message); return; }
-    if (!cand.movie && cand.url) setupCache.set(cand.url, m);
+    if (!cand.movie && cand.url) setupCache.set(cacheKey, m);
     h.setStatus("");
     const ms = await moveSettings();
     const f = scene.files?.[0];
@@ -720,7 +751,8 @@
           <label class="sw-field">Group name <input class="sw-input" id="sw-mv-name" value="${esc(m.title || "")}" /></label>
           <div><b>Date:</b> ${esc(m.date || "—")} · <b>Length:</b> ${m.duration_seconds ? fmt(m.duration_seconds) : "—"}</div>
           <div><b>Studio:</b> ${esc(m.studio_name || "—")} ${m.studio_name ? (m.studio ? `<span class="sw-ok">✓ in your Stash</span>` : `<span class="sw-todo">not in your Stash; left empty</span>`) : ""}</div>
-          <div><b>Source:</b> <a href="${esc(m.url || "")}" target="_blank" rel="noopener">${m.source === "theporndb" ? "ThePornDB" : "Data18"} ↗</a> · back cover ${m.back_cover_url ? "✓" : "—"}</div>
+          <div><b>Source:</b> ${(m.urls || [m.url]).map(u => `<a href="${esc(u || "")}" target="_blank" rel="noopener">${movieSourceLabel(siteOfUrl(u)?.id || m.source)} ↗</a>`).join(" + ")} · back cover ${m.back_cover_url ? "✓" : "—"}</div>
+          ${(m.notes || []).map(n => `<div class="sw-muted">${esc(n)}</div>`).join("")}
           ${m.synopsis ? `<p class="sw-mv-syn">${esc(m.synopsis)}</p>` : ""}
         </div>
       </div>
@@ -1093,12 +1125,15 @@
       work = { sceneId, scene, query: baseQuery(scene), srcs, results: {}, picked: {}, errors: {}, notes: {} };
       h.setStatus("");
       drawSources();
-      // Group sources first (Data18 knows the performers), then stores (known
+      // Group sources first (Data18 / AEBN know the performers), then stores (known
       // stores only; their Search button also checks the store directories),
       // then stash-boxes with what those found.
       const auto = work.srcs.filter(x => x.available && x.auto !== false);
       for (const x of auto.filter(x => x.role === "group")) {
-        if (work.query.scene_index || (work.query.urls || []).some(u => u.includes("data18.com/scenes/"))) await searchSource(x.id);
+        // A movie source is searched when the scene has its scene URL, or sits in a group with that source's movie URL.
+        const known = siteById(x.id);
+        const inGroup = !known || movieUrlFor({ urls: work.query.group_urls }, x.id);
+        if ((work.query.scene_index && inGroup) || sceneUrlFor(work.query.urls, x.id)) await searchSource(x.id);
       }
       for (const x of auto.filter(x => x.role === "store")) {
         if (work.query.filename || work.query.performers.length) await searchSource(x.id, { auto: true });
@@ -1109,11 +1144,12 @@
 
   const autoBoxes = () => work.srcs.filter(x => x.available && x.auto !== false && x.role === "box");
 
-  // The pick the other sources should search with: a group source (Data18),
-  // else a store clip.
+  // The pick the other sources should search with (and autoPick compares
+  // against): a movie source's, Data18 before AEBN, else a store clip.
   const reference = () => {
     const picks = Object.entries(work.picked).filter(([, r]) => r);
-    return (picks.find(([id]) => roleOf(id) === "group") || picks.find(([id]) => roleOf(id) === "store") || [])[1] || null;
+    const groups = picks.filter(([id]) => roleOf(id) === "group").sort(([a], [b]) => siteRank(a) - siteRank(b));
+    return (groups[0] || picks.find(([id]) => roleOf(id) === "store") || [])[1] || null;
   };
 
   function queryFor(sourceId, extra = {}) {
@@ -1143,7 +1179,7 @@
       mine.results[sourceId] = out.records;
       mine.notes[sourceId] = out.notes || [];
       mine.picked[sourceId] = autoPick(sourceId, out.records) || null;
-      // A movie's scene order on Data18 doesn't always match the file, so
+      // A movie's scene order on Data18 / AEBN doesn't always match the file, so
       // list every scene of the movie; the one at this scene's number stays
       // picked, any other loads when clicked.
       if (roleOf(sourceId) === "group") await addMovieScenes(mine, sourceId);
@@ -1157,35 +1193,36 @@
 
   async function addMovieScenes(mine, sourceId) {
     const q = mine.query;
-    if (!q.group_id || !(q.group_urls || []).some(u => u.includes("data18.com/movies/"))) return;
+    const group = { id: q.group_id, urls: q.group_urls || [] };
+    if (!q.group_id || !movieUrlFor(group, sourceId)) return;   // this source has no URL on the group
     let movie;
-    try { movie = await groupMovie({ id: q.group_id, urls: q.group_urls }); } catch (_) { return; }
+    try { movie = await groupMovie(group, false, sourceId); } catch (_) { return; }
     if (!movie?.scenes?.length || work !== mine) return;
     const have = mine.results[sourceId] || [];
     const src = srcInfo(sourceId);
     const list = movie.scenes.map(x => {
       const full = have.find(r => r.contentUrl === x.sceneUrl);
       const rec = full || {
-        source: sourceId, sourceLabel: src?.label || "Data18", contentUrl: x.sceneUrl, thumbnail: x.image,
+        source: sourceId, sourceLabel: src?.label || sourceId, contentUrl: x.sceneUrl, thumbnail: x.image,
         studioName: "", needsScrape: true,
         scraped: { title: x.title, date: null, description: "", performers: x.performers || [], keywords: [], urls: [] },
       };
       rec.movieIndex = x.sceneIndex;
-      rec.movieTime = x.startSeconds != null ? `${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : x.lengthText;
+      rec.movieTime = x.startSeconds != null ? `${movie.estimated ? "≈" : ""}${fmt(x.startSeconds)}–${fmt(x.endSeconds)}` : x.lengthText;
       return rec;
     });
     // Anything the search found that isn't in the movie list (a pasted URL) stays on top.
     mine.results[sourceId] = [...have.filter(r => !list.includes(r)), ...list];
   }
 
-  // A movie scene that's only listed: read its Data18 page, pick it, and
+  // A movie scene that's only listed: read its page on that site, pick it, and
   // search the stash-boxes again with it.
   async function loadMovieScene(sourceId, r) {
     const mine = work;
     const h = H();
-    h.setStatus(`Reading Data18 scene ${r.movieIndex}…`);
+    h.setStatus(`Reading ${r.sourceLabel || "the"} scene ${r.movieIndex}…`);
     try {
-      const out = await runTask("Workspace Search", { source: sourceId, query: { ...mine.query, data18_scene_url: r.contentUrl } }, srcInfo(sourceId).plugin);
+      const out = await runTask("Workspace Search", { source: sourceId, query: { ...mine.query, scene_url: r.contentUrl } }, srcInfo(sourceId).plugin);
       const full = out.records[0];
       if (!full || work !== mine) return;
       Object.assign(r, full, { needsScrape: false });
@@ -1239,7 +1276,7 @@
     return `<div class="sw-movie-offer">
       <span>Is this a full movie?</span>
       ${groups.map(g => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-make-movie" data-group="${g.group.id}">Create virtual scenes in “${esc(g.group.name)}”</button>`).join("")}
-      <span class="sw-muted">Add the group's data18.com/movies/ URL to get Data18's scene list and times; without it you mark the scenes by hand.</span>
+      <span class="sw-muted">Add the group's Data18 or AEBN movie URL to get its scene list and times; without it you mark the scenes by hand.</span>
     </div>`;
   }
 
@@ -1297,7 +1334,7 @@
       <div class="sw-card ${picked ? "sw-card-picked" : ""}" data-src="${sourceId}" data-i="${i}">
         ${H().thumb(r.thumbnail, "sw-card-thumb")}
         <div class="sw-card-info">
-          <div class="sw-card-title">${r.movieIndex ? `<span class="sw-badge sw-badge-idx" title="Scene ${r.movieIndex} on Data18${r.movieTime ? ` (${esc(r.movieTime)})` : ""}">#${r.movieIndex}</span> ` : ""}${esc(sc.title || "(no title)")}${r.matchType === "fingerprint" ? ` <span class="sw-badge">fingerprint match</span>` : ""}</div>
+          <div class="sw-card-title">${r.movieIndex ? `<span class="sw-badge sw-badge-idx" title="Scene ${r.movieIndex} on ${esc(r.sourceLabel || "the movie site")}${r.movieTime ? ` (${esc(r.movieTime)})` : ""}">#${r.movieIndex}</span> ` : ""}${esc(sc.title || "(no title)")}${r.matchType === "fingerprint" ? ` <span class="sw-badge">fingerprint match</span>` : ""}</div>
           <div class="sw-card-sub">${esc([r.studioName, sc.date].filter(Boolean).join(" · "))}</div>
           <div class="sw-card-sub">${esc((sc.performers || []).join(", "))}</div>
           <div class="sw-card-sub"><a href="${esc(r.contentUrl)}" target="_blank" rel="noopener">${esc(r.sourceLabel)} ↗</a>${(sc.keywords || []).length ? ` · ${sc.keywords.length} tags` : ""}${r.needsScrape ? (r.movieIndex ? " · click to load this scene" : " · full details load when combined") : ""}${r.movieTime ? ` · ${esc(r.movieTime)}` : ""}</div>
@@ -1325,7 +1362,7 @@
       const isRef = reference() && work.picked[src.id] === reference() && src.role !== "box";
       const pills = src.role === "group" ? [] : searchPills();
       const searchRow = src.role === "group"
-        ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="data18.com/scenes/… URL" />`
+        ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="${esc(siteById(src.id)?.scenePlaceholder || "Scene URL")}" />`
         : src.role === "store"
         ? `<input class="sw-input" id="sw-q-${src.id}" placeholder="Store or clip URL, or title words" value="${esc(term || "")}" />`
         : `<input class="sw-input" id="sw-q-${src.id}" placeholder="Search terms or ${esc(src.label)} scene URL" value="${esc(term || "")}" />`;
@@ -1370,7 +1407,7 @@
       const was = work.picked[src];
       work.picked[src] = was === r ? null : r;
       drawSources();
-      // A new Data18 scene: the stash-boxes search again with it. A new store
+      // A new movie-site scene: the stash-boxes search again with it. A new store
       // pick: boxes without a pick search again.
       if (roleOf(src) === "group" && work.picked[src] && was !== r) autoBoxes().forEach(b => { work.picked[b.id] = null; searchSource(b.id, { auto: true }); });
       else if (roleOf(src) !== "box" && work.picked[src]) autoBoxes().filter(b => !work.picked[b.id]).forEach(b => searchSource(b.id, { auto: true }));
@@ -1379,7 +1416,7 @@
     h.content().querySelectorAll(".sw-go").forEach(b => b.onclick = () => {
       const val = document.getElementById(`sw-q-${b.dataset.src}`).value.trim();
       const src = b.dataset.src;
-      if (roleOf(src) === "group") searchSource(src, val ? { data18_scene_url: val } : {});
+      if (roleOf(src) === "group") searchSource(src, val ? { scene_url: val } : {});
       else if (roleOf(src) === "store") searchSource(src, /^https?:/i.test(val) ? { store_url: val } : (val ? { term: val } : {}));
       else {
         const id = val.match(/\/scenes\/([0-9a-f-]{8,})/i)?.[1] || (/^[0-9a-f-]{36}$/i.test(val) ? val : null);
@@ -1395,8 +1432,11 @@
   // One record from everything picked. A stash-box pick leads (it carries the
   // stash_id and curated tags); other sources fill what it lacks; tags and
   // URLs are pooled from all of them.
+  const studiosOf = r => (r.studioNames?.length ? r.studioNames : [r.studioName]);
+
   function combine() {
-    const picks = Object.entries(work.picked).filter(([, r]) => r).map(([, r]) => r);
+    // Data18's pick comes before AEBN's, so it leads and fills the main fields; AEBN fills what's empty.
+    const picks = Object.entries(work.picked).filter(([, r]) => r).sort(([a], [b]) => siteRank(a) - siteRank(b)).map(([, r]) => r);
     const lead = picks.find(r => r.remoteSiteId) || picks[0];
     const rest = picks.filter(r => r !== lead);
     const sc = { ...lead.scraped };
@@ -1426,7 +1466,8 @@
       remoteSiteId: lead.remoteSiteId, endpoint: lead.endpoint,
       stashIds: picks.filter(r => r.remoteSiteId && r.endpoint).map(r => ({ stash_id: r.remoteSiteId, endpoint: r.endpoint })),
       contentUrl: lead.contentUrl, thumbnail, studioName, scraped: sc, fieldSources: from,
-      studioCandidates: rest.map(r => r.studioName).filter(Boolean),
+      // Each pick's studios in order (AEBN lists several); core.py uses the first Stash already has.
+      studioCandidates: [...studiosOf(lead).slice(1), ...rest.flatMap(studiosOf)].filter(Boolean),
     };
   }
 
@@ -2035,7 +2076,7 @@
         <label class="sw-field">Free space to keep in the destination (GB)
           <input class="sw-input" id="sw-set-free" type="number" min="0" value="${esc(st.raw.moveMinFreeGB ?? 10)}" /></label>
         <div class="sw-sub">Set up movie</div>
-        <label class="sw-field">ThePornDB API key (searched when Data18 has no confident match)
+        <label class="sw-field">ThePornDB API key (searched when Data18 and AEBN have no confident match)
           <input class="sw-input" id="sw-set-tpdb" type="password" autocomplete="off" value="${esc(st.raw.tpdbApiKey || "")}" /></label>
         <div class="sw-sub">Start</div>
         <label class="swp-item-label"><input type="checkbox" id="sw-set-start" ${st.skipStartPage ? "" : "checked"} />
@@ -2048,7 +2089,7 @@
           <span>Add zzz-upload even when the scene is on StashDB (it is always ticked when it isn't)</span></label>
         <div class="sw-sub">Sources</div>
         ${plugins.length ? plugins.map(p => `<div class="sw-src-plugin"><b>${esc(p)}</b>: ${srcs.filter(x => x.plugin === p).map(x => `${esc(x.label)} ${x.available ? "✓" : "✗"}`).join(", ")}</div>`).join("")
-          : `<p class="sw-note">No source plugins installed. Install StashWorkspace - Data18, - Stash-box or - Store Sites.</p>`}
+          : `<p class="sw-note">No source plugins installed. Install StashWorkspace - Data18, - AEBN, - Stash-box or - Store Sites.</p>`}
         <p class="sw-muted">Source settings (proxies) are under Settings → Plugins for each source plugin. Stash-boxes come from Settings → Metadata Providers.</p>
         ${(SS().extraTabs?.() || []).map(t => `<button type="button" class="swp-btn swp-btn-secondary sw-set-extra" data-tab="${esc(t.id)}">${esc(t.label)} ›</button>`).join(" ")}
       </div>`;

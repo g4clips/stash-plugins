@@ -20,9 +20,15 @@ An inbox file with no group always opens on the Start page.
 
 1. **Find it.** The title is cleaned from the file name (tags, dots, quality
    tokens dropped; `Vol. 5` / `v5` / `Part 5` / trailing ` 5` → `#5`) and
-   searched on Data18's live search (`#` stripped for the search). When no
-   Data18 result scores 0.75, ThePornDB is searched too (needs the
-   *ThePornDB API key* setting). Or paste a `data18.com/movies/` address.
+   searched on Data18's live search (`#` stripped for the search) and on AEBN's
+   search, in one list. When a Data18 and an AEBN match have the same volume
+   number (none = 1) and titles that match at 0.90 without it, the group keeps
+   both URLs and Data18 fills its fields; if their dates are in different years
+   or their lengths are over 5 minutes apart they aren't merged (a note says
+   why). When no
+   result scores 0.75, ThePornDB is searched too (needs the
+   *ThePornDB API key* setting). Or paste a `data18.com/movies/` or
+   `straight.aebn.com/straight/movies/` address. AEBN goes through the proxy setting.
    Existing groups that match (same URL, or name ≥ 0.90) are listed first with
    **Add this scene to it**.
 2. **Pick and check, on the same page.** Click a thumbnail to see the whole cover;
@@ -86,6 +92,7 @@ Install the sources you want; the workspace finds them at runtime:
 | Plugin | Sources |
 |---|---|
 | StashWorkspace - Data18 | Data18 movies (scene list + time ranges) and scenes |
+| StashWorkspace - AEBN | AEBN movies (scene lengths, performers, sex acts, positions, settings, screenshot) and scenes |
 | StashWorkspace - Stash-box | every stash-box set up in Stash (StashDB, ThePornDB, ...) |
 | StashWorkspace - Store Sites | iWantClips, ManyVids, Clips4Sale, goddesssnow (+ Known Stores tab) |
 

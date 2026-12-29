@@ -1,5 +1,6 @@
-"""Set up movie: find a scene's movie on Data18 (ThePornDB as fallback), scrape
-it, and create the Stash group with the scene at index 99.
+"""Set up movie: find a scene's movie on Data18 and AEBN (ThePornDB as fallback),
+scrape it, and create the Stash group with the scene at index 99. When both
+sites have the movie, the group gets both URLs and Data18 fills the fields.
 
 Ported from the user's data18_batch_import.py / evil-angel-scrape-group.py
 (kept locally, never committed): filename cleanup, '#N' title normalising,
@@ -22,6 +23,7 @@ MATCH = 0.75       # a search candidate must score this to be "the" match
 DUPLICATE = 0.90   # an existing group scoring this is offered instead
 SCENE_INDEX = 99
 DATA18_LIVE = "https://www.data18.com/sys/live.php"
+AEBN = "https://straight.aebn.com"
 TPDB_MOVIES = "https://api.theporndb.net/movies"
 
 # ── Titles ─────────────────────────────────────────────────────────────────
@@ -83,6 +85,103 @@ def data18_search(ctx, query):
             thumb = (img.get("data-src") or img.get("src") or "") if img else ""
             out.append({"source": "data18", "title": title, "url": _abs(href), "thumb": _abs(thumb)})
     return out
+
+
+# ── AEBN ───────────────────────────────────────────────────────────────────
+
+def _aebn(ctx):
+    s = getattr(ctx, "_aebn_session", None)
+    if s is None:
+        s = ctx._aebn_session = http_session(ctx.proxy_url())
+    return s
+
+
+def _aebn_get(ctx, url, params=None):
+    """AEBN's age check is a redirect to /avs/gate; its 'I am 18 or older' link
+    (/avs/gate-redirect, sent with that Referer) sets the cookie."""
+    s = _aebn(ctx)
+    for attempt in (1, 2):
+        resp = s.get(url, params=params, timeout=30)
+        resp.raise_for_status()
+        if "/avs/gate" not in resp.url:
+            return resp.text
+        if attempt == 1:
+            s.get(AEBN + "/avs/gate-redirect", headers={"Referer": AEBN + "/avs/gate"}, timeout=30)
+    raise RuntimeError("AEBN's age check didn't let the request through (check the proxy's region).")
+
+
+def _aebn_abs(u):
+    u = (u or "").strip()
+    return "https:" + u if u.startswith("//") else (AEBN + u if u.startswith("/") else u)
+
+
+def aebn_search(ctx, query):
+    """AEBN's free-form search; movie cards only."""
+    q = re.sub(r"\s+", " ", (query or "").replace("#", "")).strip()
+    html = _aebn_get(ctx, AEBN + "/straight/search", {"queryType": "Free Form", "query": q})
+    soup = BeautifulSoup(html, "html.parser")
+    out, seen = [], set()
+    for card in soup.select("div.dts-collection-item-movie"):
+        a = card.find("a", href=re.compile(r"/straight/movies/\d+/"))
+        h2 = card.find("h2")
+        href = a.get("href", "").split("?")[0] if a else ""
+        if not (href and h2) or href in seen:
+            continue
+        seen.add(href)
+        img = card.find("img", src=re.compile("BoxCovers"))   # not the "xpass" badge
+        out.append({"source": "aebn", "title": _text(h2), "url": _aebn_abs(href),
+                    "thumb": _aebn_abs(img.get("src")) if img else ""})
+    return out
+
+
+def aebn_studios(names):
+    """AEBN's studios last-listed first (the producer comes after the
+    distributor); a name ending in 'Productions' / 'Studios' is also tried
+    without it. The first one Stash already has is used; none is ever created."""
+    out = []
+    for n in reversed(names):
+        out.append(n)
+        short = re.sub(r"\s+(?:Productions?|Studios?)$", "", n, flags=re.I).strip()
+        if short and short != n:
+            out.append(short)
+    return out
+
+
+def scrape_aebn(ctx, url):
+    """An AEBN movie page -> the same movie dict as scrape_data18."""
+    url = url.split("#")[0].split("?")[0]
+    html = _aebn_get(ctx, url)
+    soup = BeautifulSoup(html, "html.parser")
+    mid = re.search(r"/movies/(\d+)", url)
+    raw = re.sub(r"^Watch\s+|\s*\|\s*Straight\s*\|\s*AEBN.*$", "", _text(soup.find("title")), flags=re.I).strip()
+    if not raw or not mid:
+        raise RuntimeError("Could not find the movie title on that AEBN page.")
+
+    def field(cls):
+        li = soup.select_one(f"li.{cls}")
+        label = li.select_one(".section-detail-list-item-title") if li else None
+        return _text(li).replace(_text(label), "", 1).strip() if li else ""
+
+    running = next((_text(li) for li in soup.select("li.section-detail-list-item-duration")
+                    if "Running Time" in _text(li)), "")
+    hms = re.search(r"(\d+):(\d+):(\d+)", running)
+    duration = int(hms.group(1)) * 3600 + int(hms.group(2)) * 60 + int(hms.group(3)) if hms else None
+    cover = soup.select_one("img.dts-modal-boxcover-front")
+    back = re.search(r"//pic\.aebn\.net/Stream/Movie/BoxCovers/a%s_xlb\.jpg" % mid.group(1), html)
+    studios = [n.strip(" ,") for n in (_text(a) for a in soup.select("li.section-detail-list-item-studio a")) if n.strip(" ,")]
+    names = aebn_studios(studios)
+    return {"source": "aebn", "title": normalise_title(raw), "duration_seconds": duration,
+            "date": parse_date(field("section-detail-list-item-release-date")), "url": url,
+            "synopsis": _text(soup.select_one(".dts-section-page-detail-description-body")),
+            "front_cover_url": _aebn_abs(cover.get("src")) if cover else "",
+            "back_cover_url": _aebn_abs(back.group(0)) if back else "",
+            "studio_name": names[0] if names else "", "studio_names": names}
+
+
+def scrape_site(ctx, url):
+    if "aebn.com/straight/movies/" in url:
+        return scrape_aebn(ctx, url)
+    return scrape_data18(ctx, url)
 
 
 DATE_FORMATS = [
@@ -275,11 +374,23 @@ def find_studio(ctx, name):
     return None
 
 
+def find_first_studio(ctx, names):
+    """The first of these names (in order) that Stash already has, as
+    (name used, studio); (None, None) if none. Never creates a studio."""
+    for n in names:
+        found = find_studio(ctx, n)
+        if found:
+            return n, found
+    return None, None
+
+
 def duplicate_groups(ctx, title, url=""):
     out = {}
-    if url:
+    for u in ([url] if isinstance(url, str) else (url or [])):
+        if not u:
+            continue
         d = ctx.gql("query($u: String!) { findGroups(group_filter: { url: { value: $u, modifier: EQUALS } }) "
-                    "{ groups { id name date } } }", {"u": url})
+                    "{ groups { id name date } } }", {"u": u})
         for g in d["findGroups"]["groups"]:
             out[g["id"]] = {**g, "score": 1.0, "why": "same URL"}
     d = ctx.gql("query($f: FindFilterType) { findGroups(filter: $f) { groups { id name date } } }",
@@ -293,28 +404,64 @@ def duplicate_groups(ctx, title, url=""):
 
 # ── Tasks ──────────────────────────────────────────────────────────────────
 
+PAIR_TITLE = 0.90   # titles without the volume number must match this well to pair
+SITE_LABELS = {"data18": "Data18", "aebn": "AEBN"}
+
+
+def volume_split(title):
+    """('Her Fantasy, Her Rules', 2) from 'Her Fantasy, Her Rules 2' / '#2' /
+    'Vol. 2'; no number counts as volume 1."""
+    t = normalise_title(title or "")
+    m = re.search(r"\s*#(\d+)$", t)
+    base = t[:m.start()] if m else t
+    return re.sub(r"[^a-z0-9]+", " ", base.lower()).strip(), int(m.group(1)) if m else 1
+
+
+def pair_matches(cands):
+    """Link a Data18 and an AEBN candidate (each gets 'also') when both are
+    confident matches, have the identical volume number and their titles
+    without it match at PAIR_TITLE or better. The group can then keep both URLs.
+    The best-scoring such pair wins."""
+    best, best_score = None, 0
+    for a in cands:
+        for b in cands:
+            if a["source"] != "data18" or b["source"] != "aebn" or min(a["score"], b["score"]) < MATCH:
+                continue
+            (ta, va), (tb, vb) = volume_split(a["title"]), volume_split(b["title"])
+            if va == vb and SequenceMatcher(None, ta, tb).ratio() >= PAIR_TITLE and a["score"] + b["score"] > best_score:
+                best, best_score = (a, b), a["score"] + b["score"]
+    if best:
+        a, b = best
+        a["also"] = {"source": "aebn", "url": b["url"], "title": b["title"]}
+        b["also"] = {"source": "data18", "url": a["url"], "title": a["title"]}
+
+
 def search(ctx, query, url=""):
-    """Candidates for a title (or one pasted Data18 URL), scored, best first.
-    ThePornDB is asked when Data18 has no confident match."""
+    """Candidates for a title (or one pasted Data18 / AEBN URL), scored, best
+    first, Data18 and AEBN in one list. ThePornDB is asked when neither has a
+    confident match."""
     query = normalise_title((query or "").strip())
     notes = []
     if url:
-        if "data18.com/movies/" not in url:
-            raise RuntimeError("Paste a data18.com/movies/… address. (Evil Angel isn't supported here yet.)")
-        movie = scrape_data18(ctx, url)
-        return {"query": query, "candidates": [{"source": "data18", "title": movie["title"], "url": url,
+        if "data18.com/movies/" not in url and "aebn.com/straight/movies/" not in url:
+            raise RuntimeError("Paste a data18.com/movies/… or straight.aebn.com/straight/movies/… address. "
+                               "(Evil Angel isn't supported here yet.)")
+        movie = scrape_site(ctx, url)
+        return {"query": query, "candidates": [{"source": movie["source"], "title": movie["title"], "url": movie["url"],
                                                 "score": 1.0, "thumb": movie["front_cover_url"]}],
-                "duplicates": duplicate_groups(ctx, movie["title"], url), "notes": notes}
+                "duplicates": duplicate_groups(ctx, movie["title"], movie["url"]), "notes": notes}
     if not query:
         raise RuntimeError("Type a title to search for.")
     cands = []
-    try:
-        cands = data18_search(ctx, query)
-    except Exception as e:
-        notes.append(f"Data18 search failed: {e}")
+    for label, finder in (("Data18", data18_search), ("AEBN", aebn_search)):
+        try:
+            cands += finder(ctx, query)
+        except Exception as e:
+            notes.append(f"{label} search failed: {e}")
     for c in cands:
         c["score"] = round(score(query, c["title"]), 3)
     cands.sort(key=lambda c: -c["score"])
+    pair_matches(cands)
     if not cands or cands[0]["score"] < MATCH:
         if tpdb_key(ctx):
             try:
@@ -326,20 +473,61 @@ def search(ctx, query, url=""):
             except Exception as e:
                 notes.append(f"ThePornDB search failed: {e}")
         else:
-            notes.append("No confident Data18 match, and ThePornDB isn't set up (add your API key in ⚙ Settings).")
+            notes.append("No confident Data18 or AEBN match, and ThePornDB isn't set up (add your API key in ⚙ Settings).")
     return {"query": query, "candidates": cands[:15], "duplicates": duplicate_groups(ctx, query),
             "threshold": MATCH, "notes": notes}
 
 
-def scrape(ctx, url, movie=None):
-    """The full movie record for the preview: Data18 is scraped; a ThePornDB
-    candidate already carries its record. Adds the local studio match."""
-    m = movie or scrape_data18(ctx, url)
-    m = dict(m)
+def disagreement(a, b):
+    """Why two scraped records are clearly not the same release, or ''."""
+    if a.get("date") and b.get("date") and a["date"][:4] != b["date"][:4]:
+        return f"the years differ ({a['date'][:4]} vs {b['date'][:4]})"
+    da, db = a.get("duration_seconds"), b.get("duration_seconds")
+    if da and db and abs(da - db) > 300:
+        return f"the lengths are {abs(da - db) // 60} minutes apart"
+    return ""
+
+
+def merge_movies(first, second):
+    """Both sites' record of one movie: `first` leads (Data18 when it's there);
+    anything it lacks comes from `second`. Both URLs are kept, `first`'s first."""
+    m = dict(first)
+    for k in ("date", "duration_seconds", "synopsis", "front_cover_url", "back_cover_url"):
+        if not m.get(k) and second.get(k):
+            m[k] = second[k]
+    m["urls"] = list(dict.fromkeys([first.get("url"), second.get("url")]))
+    m["studio_names"] = list(dict.fromkeys([*(first.get("studio_names") or [first.get("studio_name")]),
+                                            *(second.get("studio_names") or [second.get("studio_name")])]))
+    m["studio_names"] = [n for n in m["studio_names"] if n]
+    return m
+
+
+def scrape(ctx, url, movie=None, also=None):
+    """The full movie record for the preview: Data18 / AEBN are scraped; a
+    ThePornDB candidate already carries its record. With `also` (the same
+    movie on the other site) both are read and Data18 fills the fields.
+    Adds the local studio match (the first of the movie's studios Stash has)."""
+    m = dict(movie or scrape_site(ctx, url))
+    notes = []
+    if also and also.get("url"):
+        try:
+            other = scrape_site(ctx, also["url"])
+            why = disagreement(m, other)
+            if why:   # not the same release after all: keep only the URL that was picked
+                notes.append(f"Not merged with {SITE_LABELS.get(other['source'], other['source'])}: {why}. "
+                             f"Only the {SITE_LABELS.get(m['source'], m['source'])} URL is kept.")
+            else:
+                m = merge_movies(*((m, other) if m.get("source") == "data18" or other.get("source") != "data18" else (other, m)))
+        except Exception as e:
+            notes.append(f"Couldn't read the {also.get('source', 'other')} page too: {e}")
     if getattr(ctx, "debug_out", None):
         m["debug"] = ctx.debug_out
-    m["studio"] = find_studio(ctx, m.get("studio_name"))
-    m["duplicates"] = duplicate_groups(ctx, m.get("title") or "", m.get("url") or "")
+    names = m.get("studio_names") or [m.get("studio_name")]
+    used, m["studio"] = find_first_studio(ctx, [n for n in names if n])
+    if used:
+        m["studio_name"] = used
+    m["notes"] = notes
+    m["duplicates"] = duplicate_groups(ctx, m.get("title") or "", m.get("urls") or m.get("url") or "")
     return m
 
 
@@ -348,14 +536,15 @@ def create(ctx, scene_id, movie, scene_title=""):
     with title, date, details, URL and (existing) studio — the script's fields."""
     if not scene_id or not movie or not movie.get("title"):
         raise RuntimeError("Nothing to create: missing scene or movie.")
-    dup = [g for g in duplicate_groups(ctx, movie["title"], movie.get("url") or "") if g["why"] == "same URL"]
+    dup = [g for g in duplicate_groups(ctx, movie["title"], movie.get("urls") or movie.get("url") or "")
+           if g["why"] == "same URL"]
     if dup:
         raise RuntimeError(f"A group with this URL already exists: {dup[0]['name']} (id {dup[0]['id']}). "
                            f"Add the scene to it instead.")
     studio = find_studio(ctx, movie.get("studio_name"))
     gi = {"name": movie["title"], "synopsis": movie.get("synopsis") or ""}
-    if movie.get("url"):
-        gi["urls"] = [movie["url"]]
+    if movie.get("urls") or movie.get("url"):
+        gi["urls"] = movie.get("urls") or [movie["url"]]   # both sites' URLs when both matched
     if movie.get("date"):
         gi["date"] = movie["date"]
     if movie.get("duration_seconds") is not None:

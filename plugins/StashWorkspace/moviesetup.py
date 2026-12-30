@@ -175,7 +175,9 @@ def scrape_aebn(ctx, url):
             "synopsis": _text(soup.select_one(".dts-section-page-detail-description-body")),
             "front_cover_url": _aebn_abs(cover.get("src")) if cover else "",
             "back_cover_url": _aebn_abs(back.group(0)) if back else "",
-            "studio_name": names[0] if names else "", "studio_names": names}
+            "studio_name": names[0] if names else "", "studio_names": names,
+            "director": ", ".join(_text(a) for a in soup.select("li.section-detail-list-item-director a"))
+                        or field("section-detail-list-item-director")}
 
 
 def scrape_site(ctx, url):
@@ -235,6 +237,20 @@ def _sibling_text(b):
                 return t
         elif isinstance(sib, str) and sib.strip(" :\n\t"):
             return sib.strip(" :\n\t")
+    return ""
+
+
+def _labelled(soup, label):
+    """Text after a '<b>Label</b>:' (or 'Label:'), e.g. Data18's Director."""
+    for b in soup.find_all("b"):
+        if b.get_text(strip=True).rstrip(":").strip().lower() == label.lower():
+            for sib in b.next_siblings:
+                if getattr(sib, "name", None) in ("a", "span", "b"):
+                    t = _text(sib)
+                    if t:
+                        return t
+                elif isinstance(sib, str) and sib.strip(" :\n\t-"):
+                    return sib.strip(" :\n\t-")
     return ""
 
 
@@ -326,7 +342,7 @@ def scrape_data18(ctx, url):
 
     return {"source": "data18", "title": normalise_title(raw), "duration_seconds": duration, "date": date,
             "url": url, "synopsis": synopsis, "front_cover_url": front, "back_cover_url": back,
-            "studio_name": studio}
+            "studio_name": studio, "director": _labelled(soup, "Director")}
 
 
 # ── ThePornDB ──────────────────────────────────────────────────────────────
@@ -492,7 +508,7 @@ def merge_movies(first, second):
     """Both sites' record of one movie: `first` leads (Data18 when it's there);
     anything it lacks comes from `second`. Both URLs are kept, `first`'s first."""
     m = dict(first)
-    for k in ("date", "duration_seconds", "synopsis", "front_cover_url", "back_cover_url"):
+    for k in ("date", "duration_seconds", "synopsis", "front_cover_url", "back_cover_url", "director"):
         if not m.get(k) and second.get(k):
             m[k] = second[k]
     m["urls"] = list(dict.fromkeys([first.get("url"), second.get("url")]))

@@ -357,6 +357,8 @@
     const noGroup = !(scene.groups || []).length;
     const inInbox = hasFile && under(scene.files[0].path, (await moveSettings()).inbox);
     const canMovie = hasFile && !isVirtual(scene) && noGroup;
+    // Already in a group: offer to re-scrape it from Data18 / AEBN (movie's own group first).
+    const movieGroups = isVirtual(scene) ? [] : [...(scene.groups || [])].sort((a, b) => (b.scene_index === 99) - (a.scene_index === 99));
     h.content().innerHTML = `
       <div class="sw-start">
         <div class="sw-h">How do you want to process this scene?</div>
@@ -364,6 +366,11 @@
           <span class="sw-muted">or later, at Complete Scene</span></p>` : ""}
         <p class="swp-hint">${esc(why)}</p>
         ${canMovie ? `<button type="button" class="sw-choice" id="sw-go-movie"><b>🎞 Set up movie</b><span>Find it on Data18 or AEBN, then create its group and add this scene to the group.</span></button>` : ""}
+        ${movieGroups.length ? `<div class="sw-choice">
+          <b>🎞 Movie</b>
+          <span>This scene is in ${movieGroups.length === 1 ? "the group" : "these groups"} below. Re-scrape from Data18 or AEBN to compare the group with what they have now, and pick what to update.</span>
+          <div class="sw-choice-groups">${movieGroups.map(g => `<button type="button" class="swp-btn swp-btn-secondary swp-btn-xs sw-go-rescrape" data-group="${g.group.id}">Re-scrape “${esc(g.group.name)}”${g.scene_index === 99 ? " (movie)" : ""}</button>`).join("")}</div>
+        </div>` : ""}
         <button type="button" class="sw-choice" id="sw-go-search"><b>🔎 Search & Scrape</b><span>Find this scene on StashDB, ThePornDB, Data18, AEBN and the store sites, then review and apply.</span></button>
         <div class="sw-choice ${canVirtual ? "" : "sw-choice-off"} ${opts.focus === "virtual" ? "sw-choice-focus" : ""}">
           <b>🎬 Create virtual scenes</b>
@@ -377,6 +384,7 @@
           <span>Do not show this again (start on Search & Scrape; turn it back on in ⚙ Settings)</span></label>
       </div>`;
     document.getElementById("sw-go-movie")?.addEventListener("click", () => renderMovieSetup(sceneId));
+    h.content().querySelectorAll(".sw-go-rescrape").forEach(b => b.onclick = () => renderMovieSetup(sceneId, { groupId: b.dataset.group }));
     document.getElementById("sw-move-now")?.addEventListener("click", () => moveNow(sceneId, () => renderStart(sceneId)));
     document.getElementById("sw-go-search").onclick = () => renderSources(sceneId);
     document.getElementById("sw-go-manual").onclick = () => manualTag(sceneId);
@@ -654,11 +662,16 @@
     let scene;
     try { scene = await loadScene(sceneId); } catch (e) { h.setError(e.message); return; }
     const f = scene.files?.[0];
-    const q = opts.query ?? movieTitleFromFile(f?.basename);
+    let group = null;
+    if (opts.groupId) {
+      try { group = await loadGroupForCompare(opts.groupId); } catch (e) { h.setError(e.message); return; }
+      scene.rescrapeGroup = group;
+    }
+    const q = opts.query ?? (group ? group.name : movieTitleFromFile(f?.basename));
     h.content().innerHTML = `
       <div class="sw-movie">
-        <div class="sw-h">🎞 Set up movie</div>
-        <p class="swp-hint">File: <b>${esc(f?.basename || "")}</b></p>
+        <div class="sw-h">🎞 ${group ? `Re-scrape “${esc(group.name)}”` : "Set up movie"}</div>
+        <p class="swp-hint">${group ? `Pick the Data18 or AEBN match; the next step compares it with the group as it is now.` : `File: <b>${esc(f?.basename || "")}</b>`}</p>
         <label class="sw-field">Search Data18 and AEBN for
           <div class="sw-rename-row"><input class="sw-input" id="sw-mv-q" value="${esc(q)}" />
           <button class="swp-btn swp-btn-primary swp-btn-xs" id="sw-mv-search" type="button">Search</button></div></label>
@@ -686,7 +699,7 @@
     catch (e) { h.setStatus(""); h.setError(e.message); return; }
     h.setStatus("");
     const th = r.threshold ?? 0.75;
-    const dupes = (r.duplicates || []).map(g => `
+    const dupes = (scene.rescrapeGroup ? [] : (r.duplicates || [])).map(g => `
       <div class="sw-mv-dupe">
         <span>Existing group <a href="/groups/${g.id}" target="_blank" rel="noopener">${esc(g.name)} ↗</a>${g.date ? ` (${esc(yearOf(g.date))})` : ""} · ${g.why === "same URL" ? "same URL" : pct(g.score)}</span>
         <button class="swp-btn swp-btn-primary swp-btn-xs sw-mv-attach" data-id="${g.id}" data-name="${esc(g.name)}" type="button">Add this scene to it</button>
@@ -729,6 +742,7 @@
   }
 
   async function moviePreview(scene, cand) {
+    if (scene.rescrapeGroup) return movieCompare(scene, cand);
     const h = H(); const box = document.getElementById("sw-mv-results");
     h.setError(""); h.setStatus("Reading the movie page…"); h.setFooter(null);
     box.innerHTML = `<p class="swp-hint">Reading “${esc(cand.title)}”…</p>`;
@@ -789,6 +803,103 @@
         startFromScene(scene.id);   // rename if needed (Start), else Virtual Scenes
       } catch (e) { h.setStatus(""); h.setError(e.message); moviePreview(scene, cand); }
     });
+  }
+
+  async function loadGroupForCompare(id) {
+    const g = (await gql(`query($id: ID!) { findGroup(id: $id) { id name date duration director synopsis urls
+      studio { id name } front_image_path back_image_path } }`, { id })).findGroup;
+    if (!g) throw new Error(`Group ${id} not found.`);
+    return g;
+  }
+
+  // Re-scrape: the group (and the movie scene) as they are now next to the
+  // picked Data18/AEBN record. A row is ticked when the current value is
+  // empty and the new one isn't; tick anything else you want replaced.
+  async function movieCompare(scene, cand) {
+    const h = H(); const box = document.getElementById("sw-mv-results");
+    h.setError(""); h.setStatus("Reading the movie page…"); h.setFooter(null);
+    box.innerHTML = `<p class="swp-hint">Reading “${esc(cand.title)}”…</p>`;
+    const cacheKey = cand.url + (cand.also ? `|${cand.also.url}` : "");
+    let m = !cand.movie && setupCache.get(cacheKey);
+    let g;
+    try {
+      m = m || await runTask("Movie Scrape", cand.movie ? { url: cand.url || "", movie: cand.movie } : { url: cand.url, ...(cand.also ? { also: cand.also } : {}) });
+      if (!cand.movie && cand.url) setupCache.set(cacheKey, m);
+      g = await loadGroupForCompare(scene.rescrapeGroup.id);   // fresh, in case it changed
+    } catch (e) { h.setStatus(""); h.setError(e.message); return; }
+    h.setStatus("");
+    const sc = scene;   // loaded with SCENE_FIELDS (date, details, studio, urls)
+    const newUrls = (m.urls || [m.url]).filter(Boolean);
+    // New links first (the workspace reads the first Data18/AEBN URL), old ones kept below.
+    const mergedGroupUrls = [...new Set([...newUrls, ...(g.urls || [])])];
+    const sceneUrls = [...new Set([...(sc.urls || []), ...newUrls])];
+    const img = u => u ? `<img class="sw-cmp-img" src="${esc(u)}" alt="" referrerpolicy="no-referrer" />` : `<span class="sw-muted">none</span>`;
+    const txt = v => v ? esc(String(v)) : `<span class="sw-muted">empty</span>`;
+    const long = v => v ? `<div class="sw-cmp-long">${esc(v)}</div>` : `<span class="sw-muted">empty</span>`;
+    const urlList = l => l.length ? l.map(u => `<div class="sw-cmp-url">${esc(u)}</div>`).join("") : `<span class="sw-muted">none</span>`;
+    const same = (a, b) => String(a ?? "").trim() === String(b ?? "").trim();
+    const hasImg = p => p && !/default=true/.test(p);
+    const newStudio = m.studio ? m.studio.name : (m.studio_name ? `${m.studio_name} (not in your Stash)` : "");
+    const rows = [
+      { sect: "Group", key: "name", label: "Name", cur: txt(g.name), nw: txt(m.title), can: !!m.title && !same(g.name, m.title), def: !g.name },
+      { sect: "Group", key: "date", label: "Date", cur: txt(g.date), nw: txt(m.date), can: !!m.date && !same(g.date, m.date), def: !g.date },
+      { sect: "Group", key: "duration", label: "Length", cur: txt(g.duration ? fmt(g.duration) : ""), nw: txt(m.duration_seconds ? fmt(m.duration_seconds) : ""),
+        can: m.duration_seconds != null && +g.duration !== +m.duration_seconds, def: !g.duration },
+      { sect: "Group", key: "director", label: "Director", cur: txt(g.director), nw: txt(m.director), can: !!m.director && !same(g.director, m.director), def: !g.director },
+      { sect: "Group", key: "studio", label: "Studio", cur: txt(g.studio?.name), nw: txt(newStudio), can: !!m.studio && g.studio?.id !== m.studio.id, def: !g.studio },
+      { sect: "Group", key: "synopsis", label: "Synopsis", cur: long(g.synopsis), nw: long(m.synopsis), can: !!m.synopsis && !same(g.synopsis, m.synopsis), def: !g.synopsis },
+      { sect: "Group", key: "front", label: "Front cover", cur: img(hasImg(g.front_image_path) ? g.front_image_path : ""), nw: img(m.front_cover_url), can: !!m.front_cover_url, def: !hasImg(g.front_image_path) },
+      { sect: "Group", key: "back", label: "Back cover", cur: img(hasImg(g.back_image_path) ? g.back_image_path : ""), nw: img(m.back_cover_url), can: !!m.back_cover_url, def: !hasImg(g.back_image_path) },
+      { sect: "Group", key: "urls", label: "URLs", cur: urlList(g.urls || []), nw: urlList(mergedGroupUrls),
+        can: newUrls.length && JSON.stringify(mergedGroupUrls) !== JSON.stringify(g.urls || []), def: true,
+        note: "New links first (the workspace reads the first one); existing links kept below." },
+      { sect: "Movie scene", key: "s_date", label: "Date", cur: txt(sc.date), nw: txt(m.date), can: !!m.date && !same(sc.date, m.date), def: !sc.date },
+      { sect: "Movie scene", key: "s_details", label: "Details", cur: long(sc.details), nw: long(m.synopsis), can: !!m.synopsis && !same(sc.details, m.synopsis), def: !sc.details },
+      { sect: "Movie scene", key: "s_studio", label: "Studio", cur: txt(sc.studio?.name), nw: txt(newStudio), can: !!m.studio && sc.studio?.id !== m.studio.id, def: !sc.studio },
+      { sect: "Movie scene", key: "s_urls", label: "URLs", cur: urlList(sc.urls || []), nw: urlList(sceneUrls), can: JSON.stringify(sceneUrls) !== JSON.stringify(sc.urls || []), def: !(sc.urls || []).length },
+    ];
+    let sect = "";
+    box.innerHTML = `
+      <div class="sw-sub">Compare with: ${esc(cand.title)} ${(m.urls || [m.url]).filter(Boolean).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${movieSourceLabel(siteOfUrl(u)?.id || m.source)} ↗</a>`).join(" + ")}</div>
+      ${(m.notes || []).map(n => `<p class="sw-muted">${esc(n)}</p>`).join("")}
+      <table class="sw-table sw-cmp">
+        <tr><th></th><th>Now</th><th>From ${esc(movieSourceLabel(m.source))}</th><th>Use</th></tr>
+        ${rows.map(r => `${r.sect !== sect ? `<tr class="sw-cmp-sect"><td colspan="4">${esc(sect = r.sect)}</td></tr>` : ""}
+          <tr class="${r.can ? "" : "sw-cmp-same"}"><th>${esc(r.label)}${r.note ? `<div class="sw-muted">${esc(r.note)}</div>` : ""}</th>
+            <td>${r.cur}</td><td>${r.nw}</td>
+            <td>${r.can ? `<input type="checkbox" class="sw-cmp-use" data-k="${r.key}" ${r.def ? "checked" : ""} />` : `<span class="sw-muted">same</span>`}</td></tr>`).join("")}
+      </table>
+      <p class="sw-muted">Rows are ticked where the group or scene has nothing yet. Tick any other row to replace it. Studios are never created.</p>`;
+    box.querySelectorAll(".sw-cmp-img").forEach(el => el.onclick = () => showCover(el.src));
+    h.setFooter(`<button id="sw-cmp-back" class="swp-btn swp-btn-secondary">← Start</button>
+      <button id="sw-cmp-apply" class="swp-btn swp-btn-primary">Update the ticked fields</button>`);
+    document.getElementById("sw-cmp-back").onclick = () => renderStart(scene.id);
+    document.getElementById("sw-cmp-apply").onclick = async () => {
+      const use = new Set([...box.querySelectorAll(".sw-cmp-use:checked")].map(x => x.dataset.k));
+      if (!use.size) return h.setError("Nothing is ticked.");
+      const gi = { id: g.id }, si = { id: sc.id };
+      if (use.has("name")) gi.name = m.title;
+      if (use.has("date")) gi.date = m.date;
+      if (use.has("duration")) gi.duration = Math.round(m.duration_seconds);
+      if (use.has("director")) gi.director = m.director;
+      if (use.has("studio")) gi.studio_id = m.studio.id;
+      if (use.has("synopsis")) gi.synopsis = m.synopsis;
+      if (use.has("front")) gi.front_image = m.front_cover_url;
+      if (use.has("back")) gi.back_image = m.back_cover_url;
+      if (use.has("urls")) gi.urls = mergedGroupUrls;
+      if (use.has("s_date")) si.date = m.date;
+      if (use.has("s_details")) si.details = m.synopsis;
+      if (use.has("s_studio")) si.studio_id = m.studio.id;
+      if (use.has("s_urls")) si.urls = sceneUrls;
+      h.setError(""); h.setStatus("Updating…"); h.setFooter(null);
+      try {
+        if (Object.keys(gi).length > 1) await gql(`mutation($i: GroupUpdateInput!) { groupUpdate(input: $i) { id } }`, { i: gi });
+        if (Object.keys(si).length > 1) await gql(`mutation($i: SceneUpdateInput!) { sceneUpdate(input: $i) { id } }`, { i: si });
+        h.setStatus(`Updated ${use.size} field${use.size === 1 ? "" : "s"}.`); setTimeout(() => h.setStatus(""), 2500);
+        refreshStashPage();
+        startFromScene(scene.id);
+      } catch (e) { h.setStatus(""); h.setError(e.message); movieCompare(scene, cand); }
+    };
   }
 
   const setupCache = new Map();   // Data18 URL -> scraped record (this page visit)
@@ -1680,6 +1791,15 @@
   }
 
   // After Apply: what the scene has now, then Complete Scene (or back).
+  // Whole years between two YYYY-MM-DD dates; null when either is missing.
+  function ageAt(birth, on) {
+    const b = /^(\d{4})-(\d{2})-(\d{2})/.exec(birth || ""), d = /^(\d{4})-(\d{2})-(\d{2})/.exec(on || "");
+    if (!b || !d) return null;
+    let a = +d[1] - +b[1];
+    if (+d[2] < +b[2] || (+d[2] === +b[2] && +d[3] < +b[3])) a--;
+    return a >= 0 && a < 120 ? a : null;
+  }
+
   async function renderApplied(sceneId, opts = {}) {
     const h = H();
     markTab("review");
@@ -1687,7 +1807,7 @@
     let sc = null;
     try {
       sc = (await gql(`query($id: ID!) { findScene(id: $id) { title date details organized urls
-        studio { name } performers { name } tags { name } stash_ids { endpoint stash_id } paths { screenshot } } }`, { id: sceneId })).findScene;
+        studio { name } performers { name birthdate } tags { name } stash_ids { endpoint stash_id } paths { screenshot } } }`, { id: sceneId })).findScene;
     } catch (_) { /* summary is optional */ }
     const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "";
     // One item as text; two or more as a bulleted list.
@@ -1698,7 +1818,7 @@
         ${sc.paths?.screenshot ? `<img class="sw-summary-cover" src="${esc(sc.paths.screenshot)}&t=${Date.now()}" alt="">` : ""}
         <table class="sw-table sw-summary-table">
           ${row("Title", esc(sc.title))}${row("Date", esc(sc.date))}${row("Studio", esc(sc.studio?.name))}
-          ${row("Performers", list(sc.performers.map(p => esc(p.name))))}
+          ${row("Performers", list(sc.performers.map(p => esc(p.name) + (ageAt(p.birthdate, sc.date) != null ? ` (Age at Release: ${ageAt(p.birthdate, sc.date)})` : ""))))}
           ${row("Tags", list(sc.tags.map(t => esc(t.name))))}
           ${row("URLs", list(sc.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`)))}
           ${row("Stash IDs", list(sc.stash_ids.map(x => `${esc(x.endpoint.replace(/^https?:\/\//, "").replace(/\/graphql$/, ""))}: ${esc(x.stash_id)}`)))}

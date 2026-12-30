@@ -114,3 +114,20 @@ delete duplicate** (optionally its file), **Merge duplicate into current**
 deleted) and **Use the duplicate instead** (the current scene's tags go onto
 the duplicate, the current scene is deleted, optionally its file, and you carry
 on with the duplicate). Each asks for confirmation first.
+
+
+## Re-scrape a movie (Start page)
+A scene that's already in a group gets **🎞 Movie → Re-scrape “<group>”** on
+the Start page (the movie's own group, scene index 99, first). Search Data18
+and AEBN (pre-filled with the group's name) or paste a URL, pick a match, and a
+comparison shows the group now next to the new record: name, date, length,
+director, studio, synopsis, front and back cover, URLs, plus the movie scene's
+date, details, studio and URLs. Rows where the current value is empty are
+ticked; tick anything else to replace it. URLs: the new Data18/AEBN links go
+first (the workspace reads the first one), existing links stay below.
+Studios are never created.
+
+## Age at release (summary)
+On the summary page each performer with a birthdate shows
+"Name (Age at Release: N)", worked out from the scene's date. No birthdate or
+no scene date: just the name.

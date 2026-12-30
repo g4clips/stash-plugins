@@ -240,6 +240,17 @@ def _sibling_text(b):
     return ""
 
 
+def data18_director(soup):
+    """As the community scraper: the bold link in the <p> whose <b> says Director."""
+    for b in soup.find_all("b"):
+        if "Director" in b.get_text():
+            p = b.find_parent("p") or b.parent
+            a = p.find("a", class_="bold") if p else None
+            if a and _text(a):
+                return _text(a)
+    return ""
+
+
 def _labelled(soup, label):
     """Text after a '<b>Label</b>:' (or 'Label:'), e.g. Data18's Director."""
     for b in soup.find_all("b"):
@@ -342,7 +353,7 @@ def scrape_data18(ctx, url):
 
     return {"source": "data18", "title": normalise_title(raw), "duration_seconds": duration, "date": date,
             "url": url, "synopsis": synopsis, "front_cover_url": front, "back_cover_url": back,
-            "studio_name": studio, "director": _labelled(soup, "Director")}
+            "studio_name": studio, "director": data18_director(soup)}
 
 
 # ── ThePornDB ──────────────────────────────────────────────────────────────
